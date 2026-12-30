@@ -406,7 +406,7 @@ function formatBackupTimestamp(date) {
 }
 
 function openScheduledTasks() {
-    Dashboard.navigate('/dashboard/tasks', false)
+    window.location.hash = '#/dashboard/tasks'
 }
 
 function normalizeJsonResponse(result) {

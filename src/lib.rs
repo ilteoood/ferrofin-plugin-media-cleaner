@@ -720,11 +720,11 @@ impl Guest for Plugin {
             ("MediaCleaner", true),
             ("MediaCleaner_js.js", false),
             ("MediaCleaner_commons_js.js", false),
-            ("MediaCleaner_Advanced", true),
+            ("MediaCleaner_Advanced", false),
             ("MediaCleaner_Advanced_js.js", false),
-            ("MediaCleaner_LeavingSoonReview", true),
+            ("MediaCleaner_LeavingSoonReview", false),
             ("MediaCleaner_LeavingSoonReview_js.js", false),
-            ("MediaCleaner_Troubleshooting", true),
+            ("MediaCleaner_Troubleshooting", false),
             ("MediaCleaner_Troubleshooting_js.js", false),
         ];
         pages
@@ -909,5 +909,43 @@ mod tests {
         let commons = String::from_utf8(page_by_name("MediaCleaner_commons_js.js")).unwrap();
         assert!(commons.contains(env!("FERROFIN_PLUGIN_GUID")));
         assert!(!commons.contains(PLUGIN_ID_TOKEN));
+    }
+
+    #[test]
+    fn tab_links_target_registered_pages() {
+        let commons = String::from_utf8(page_by_name("MediaCleaner_commons_js.js")).unwrap();
+        let marker = "getConfigurationPageUrl('";
+        let mut referenced = Vec::new();
+        let mut rest = commons.as_str();
+        while let Some(start) = rest.find(marker) {
+            let after = &rest[start + marker.len()..];
+            let end = after.find('\'').unwrap();
+            referenced.push(&after[..end]);
+            rest = &after[end..];
+        }
+        let pages = Plugin::config_pages();
+        let page_names: Vec<&str> = pages
+            .iter()
+            .filter(|page| !page.name.ends_with(".js"))
+            .map(|page| page.name.as_str())
+            .collect();
+        assert_eq!(referenced.len(), page_names.len());
+        for name in referenced {
+            assert!(
+                page_names.contains(&name),
+                "unknown page tab target: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_rules_page_gets_a_sidebar_entry() {
+        let pages = Plugin::config_pages();
+        let main_menu_pages: Vec<&str> = pages
+            .iter()
+            .filter(|page| page.enable_in_main_menu)
+            .map(|page| page.name.as_str())
+            .collect();
+        assert_eq!(main_menu_pages, ["MediaCleaner"]);
     }
 }

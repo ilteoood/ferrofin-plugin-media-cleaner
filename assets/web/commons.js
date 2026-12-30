@@ -30,8 +30,8 @@ export function setTabs(unused, selectedIndex, itemsFn) {
     let i = 0
     for (const tab of itemsFn()) {
         const elem = document.createElement("a")
-        elem.innerHTML = tab.name
-        elem.addEventListener('click', (e) => Dashboard.navigate('/' + tab.href, false))
+        elem.textContent = tab.name
+        elem.href = tab.href
         elem.className = 'emby-button' + (i === selectedIndex ? ' ui-btn-active' : '')
         elem.dataset.role = 'button'
 
@@ -45,7 +45,7 @@ export const TabAdvanced = 1
 export const TabLeavingSoonReview = 2
 export const TabTroubleshooting = 3
 
-const getConfigurationPageUrl = (name) => '/web/ConfigurationPage?name=' + encodeURIComponent(name)
+const getConfigurationPageUrl = (name) => '#/configurationpage?name=' + encodeURIComponent(name)
 
 export function fireEvent(elements, event) {
     elements = Array.isArray(elements) ? elements : [elements]
