@@ -32,6 +32,11 @@ export function setTabs(unused, selectedIndex, itemsFn) {
         const elem = document.createElement("a")
         elem.textContent = tab.name
         elem.href = tab.href
+        elem.addEventListener('click', (e) => {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+            e.preventDefault()
+            window.location.replace(tab.href)
+        })
         elem.className = 'emby-button' + (i === selectedIndex ? ' ui-btn-active' : '')
         elem.dataset.role = 'button'
 

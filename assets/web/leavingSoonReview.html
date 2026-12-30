@@ -1,4 +1,4 @@
-<div id="MediaCleanerLeavingSoonReviewPage" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_LeavingSoonReview_js">
+<div id="MediaCleanerLeavingSoonReviewPage" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_LeavingSoonReview_js.js">
     <style>
         #MediaCleanerLeavingSoonReviewPage .mcReviewSection{margin-top:1.5em;max-width:54em;padding-bottom:4em}
         #MediaCleanerLeavingSoonReviewPage .mcReviewToolbar{align-items:end;display:grid;gap:.65em;grid-template-columns:minmax(0,1fr) auto;margin-bottom:1.25em}
@@ -45,7 +45,7 @@
                 <div class="mcReviewToolbar">
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="MediaCleanerProtectionSearch">Search item or user</label>
-                        <input is="emby-input" class="emby-input" id="MediaCleanerProtectionSearch" type="search" autocomplete="off" />
+                        <input is="emby-input" id="MediaCleanerProtectionSearch" type="search" autocomplete="off" />
                     </div>
                     <button is="emby-button" type="button" class="raised emby-button mcReviewRefresh" id="MediaCleanerProtectionRefresh" title="Refresh" aria-label="Refresh"><span class="material-icons refresh" aria-hidden="true"></span></button>
                 </div>
@@ -59,17 +59,4 @@
             </div>
         </div>
     </div>
-
-    <script>
-    (function () {
-      var page = document.querySelector('#MediaCleanerLeavingSoonReviewPage');
-      function boot() {
-        import('/web/ConfigurationPage?name=MediaCleaner_LeavingSoonReview_js.js').then(function (mod) {
-          if (mod.default) mod.default(page, {});
-          page.dispatchEvent(new Event('viewshow'));
-        }).catch(function (e) { console.error(e); });
-      }
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-    })();
-    </script>
 </div>

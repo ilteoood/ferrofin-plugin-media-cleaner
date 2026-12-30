@@ -939,6 +939,32 @@ mod tests {
     }
 
     #[test]
+    fn page_controllers_target_registered_js_pages() {
+        let pages = Plugin::config_pages();
+        let page_names: Vec<&str> = pages.iter().map(|page| page.name.as_str()).collect();
+        for page in pages.iter().filter(|page| !page.name.ends_with(".js")) {
+            let html = String::from_utf8(page_by_name(&page.name)).unwrap();
+            let marker = "data-controller=\"__plugin/";
+            let start = html
+                .find(marker)
+                .unwrap_or_else(|| panic!("{} has no controller", page.name));
+            let after = &html[start + marker.len()..];
+            let end = after.find('"').unwrap();
+            let controller = &after[..end];
+            assert!(
+                page_names.contains(&controller),
+                "{} references unknown controller {controller}",
+                page.name
+            );
+            assert!(
+                !html.contains("<script"),
+                "{} still boots its controller inline",
+                page.name
+            );
+        }
+    }
+
+    #[test]
     fn only_the_rules_page_gets_a_sidebar_entry() {
         let pages = Plugin::config_pages();
         let main_menu_pages: Vec<&str> = pages

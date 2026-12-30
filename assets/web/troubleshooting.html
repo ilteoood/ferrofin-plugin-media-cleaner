@@ -1,4 +1,4 @@
-<div id="MediaCleanerConfigPageTroubleshooting" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_Troubleshooting_js">
+<div id="MediaCleanerConfigPageTroubleshooting" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_Troubleshooting_js.js">
     <div data-role="content">
         <div class="content-primary">
             <div id="navigationTabs" data-role="controlgroup" data-type="horizontal" class="localnav"></div>
@@ -379,17 +379,4 @@
             </div>
         </div>
     </div>
-
-    <script>
-    (function () {
-      var page = document.querySelector('#MediaCleanerConfigPageTroubleshooting');
-      function boot() {
-        import('/web/ConfigurationPage?name=MediaCleaner_Troubleshooting_js.js').then(function (mod) {
-          if (mod.default) mod.default(page, {});
-          page.dispatchEvent(new Event('viewshow'));
-        }).catch(function (e) { console.error(e); });
-      }
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-    })();
-    </script>
 </div>

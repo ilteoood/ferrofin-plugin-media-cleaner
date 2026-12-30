@@ -1,4 +1,4 @@
-<div id="MediaCleanerAdvancedPage" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_Advanced_js">
+<div id="MediaCleanerAdvancedPage" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_Advanced_js.js">
     <style>
         #MediaCleanerAdvancedPage .mediaCleanerAdvancedSection {
             margin-bottom: 1.25em;
@@ -183,17 +183,4 @@
             </form>
         </div>
     </div>
-
-    <script>
-    (function () {
-      var page = document.querySelector('#MediaCleanerAdvancedPage');
-      function boot() {
-        import('/web/ConfigurationPage?name=MediaCleaner_Advanced_js.js').then(function (mod) {
-          if (mod.default) mod.default(page, {});
-          page.dispatchEvent(new Event('viewshow'));
-        }).catch(function (e) { console.error(e); });
-      }
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-    })();
-    </script>
 </div>

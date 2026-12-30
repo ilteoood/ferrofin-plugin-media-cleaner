@@ -1,4 +1,4 @@
-<div id="MediaCleanerConfigPage" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_js">
+<div id="MediaCleanerConfigPage" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_js.js">
     <style>
         #MediaCleanerConfigPage .mediaCleanerRuleCard {
             margin-bottom: 1em;
@@ -678,17 +678,4 @@
             </form>
         </div>
     </div>
-
-    <script>
-    (function () {
-      var page = document.querySelector('#MediaCleanerConfigPage');
-      function boot() {
-        import('/web/ConfigurationPage?name=MediaCleaner_js.js').then(function (mod) {
-          if (mod.default) mod.default(page, {});
-          page.dispatchEvent(new Event('viewshow'));
-        }).catch(function (e) { console.error(e); });
-      }
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-    })();
-    </script>
 </div>
