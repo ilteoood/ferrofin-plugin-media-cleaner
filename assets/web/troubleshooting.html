@@ -1,0 +1,395 @@
+<div id="MediaCleanerConfigPageTroubleshooting" data-role="page" class="page type-interior pluginConfigurationPage withTabs" data-controller="__plugin/MediaCleaner_Troubleshooting_js">
+    <div data-role="content">
+        <div class="content-primary">
+            <div id="navigationTabs" data-role="controlgroup" data-type="horizontal" class="localnav"></div>
+
+            <div class="verticalSection">
+                <h2>Troubleshooting report</h2>
+                <p class="fieldDescription">Runs cleanup in dry-run mode and includes the plugin configuration and structured decision report. Review the report before sharing it because it may contain library paths, tags, and user identifiers.</p>
+            </div>
+
+            <div class="verticalSection verticalSection-extrabottompadding">
+                <div>
+                    <button id="TroubleshootingButtonRefreshReport" is="emby-button" class="raised button-submit emby-button">
+                        <span>Refresh report</span>
+                    </button>
+                    <button id="TroubleshootingButtonCopy" is="emby-button" class="raised emby-button" style="display: none;">
+                        <span>Copy GitHub issue report</span>
+                    </button>
+                    <button id="TroubleshootingButtonDownloadFullReport" is="emby-button" class="raised emby-button" style="display: none;" disabled>
+                        <span>Download full report</span>
+                    </button>
+                </div>
+            </div>
+
+            <div>
+                <div id="TroubleshootingLogViewer"></div>
+                <div id="TroubleshootingItemControlsHost">
+                    <div id="TroubleshootingItemControls" class="mediaCleanerItemControls" style="display: none;">
+                        <div class="mediaCleanerItemSearch">
+                            <input id="TroubleshootingItemSearch" is="emby-input" type="text" label="Search item" />
+                            <button id="TroubleshootingButtonClearItemSearch" is="emby-button" class="raised emby-button" disabled>
+                                <span>Clear</span>
+                            </button>
+                        </div>
+                        <div id="TroubleshootingItemPager" class="mediaCleanerItemPager" style="display: none;">
+                            <button id="TroubleshootingButtonPrevItems" is="emby-button" class="raised emby-button" disabled>
+                                <span>Previous items</span>
+                            </button>
+                            <span id="TroubleshootingItemPagerLabel" class="mediaCleanerItemPagerLabel">0-0 of 0</span>
+                            <button id="TroubleshootingButtonNextItems" is="emby-button" class="raised emby-button" disabled>
+                                <span>Next items</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <details id="TroubleshootingReportSource" class="mediaCleanerReportSource">
+                    <summary>GitHub issue source</summary>
+                    <textarea id="TroubleshootingLog" rows="12" aria-label="GitHub issue report source" readonly></textarea>
+                </details>
+                <style>
+                    #TroubleshootingLog {
+                        width: 100%;
+                        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+                    }
+
+                    #TroubleshootingLogViewer {
+                        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+                        font-size: small;
+                    }
+
+                    #TroubleshootingLogViewer details {
+                        margin: .75em 0;
+                    }
+
+                    #TroubleshootingLogViewer summary {
+                        cursor: pointer;
+                        font-weight: 600;
+                    }
+
+                    #TroubleshootingLogViewer pre {
+                        overflow: auto;
+                        padding: .85em;
+                        border-left: 4px solid var(--jf-palette-grey-600, #757575);
+                        background: var(--jf-palette-action-hover, rgba(0, 0, 0, .04));
+                    }
+
+                    .mediaCleanerItemControls {
+                        gap: .75em;
+                        margin: .35em 0 1em;
+                    }
+
+                    .mediaCleanerItemSearch,
+                    .mediaCleanerItemPager {
+                        align-items: center;
+                        display: flex;
+                        gap: .75em;
+                    }
+
+                    .mediaCleanerItemSearch {
+                        flex-wrap: nowrap;
+                        margin-bottom: .65em;
+                        max-width: 25em;
+                    }
+
+                    .mediaCleanerItemSearch .inputContainer {
+                        flex: 0 1 18em;
+                        margin: 0;
+                        max-width: 18em;
+                    }
+
+                    .mediaCleanerItemSearch button {
+                        flex: 0 0 auto;
+                    }
+
+                    .mediaCleanerItemPager {
+                        flex-wrap: wrap;
+                    }
+
+                    .mediaCleanerItemPagerLabel {
+                        color: var(--jf-palette-text-secondary, rgba(0, 0, 0, .6));
+                        font-weight: 700;
+                    }
+
+                    .mediaCleanerReportSource {
+                        margin-top: 1em;
+                    }
+
+                    .mediaCleanerReportSource summary {
+                        cursor: pointer;
+                        color: var(--jf-palette-text-secondary, rgba(0, 0, 0, .6));
+                    }
+
+                    .mediaCleanerReportSource textarea {
+                        margin-top: .65em;
+                    }
+
+                    .mediaCleanerReportMeta {
+                        margin: 0 0 1em;
+                        padding-left: 1.3em;
+                    }
+
+                    .mediaCleanerDecisionReport {
+                        display: grid;
+                        gap: 1em;
+                    }
+
+                    .mediaCleanerDecisionSummary {
+                        display: grid;
+                        grid-template-columns: repeat(auto-fit, minmax(12em, 1fr));
+                        gap: .6em;
+                    }
+
+                    .mediaCleanerDecisionMetric {
+                        padding: .7em .85em;
+                        border-left: 4px solid var(--jf-palette-primary-main, #00a4dc);
+                        background: var(--jf-palette-Alert-infoStandardBg, rgb(229, 246, 253));
+                    }
+
+                    .mediaCleanerDecisionMetric span,
+                    .mediaCleanerDecisionItemId,
+                    .mediaCleanerDecisionRule {
+                        color: var(--jf-palette-text-secondary, rgba(0, 0, 0, .6));
+                    }
+
+                    .mediaCleanerDecisionMetric strong {
+                        display: block;
+                        margin-top: .25em;
+                        font-size: 1.45em;
+                        line-height: 1;
+                    }
+
+                    .mediaCleanerDecisionSection h3 {
+                        margin: .5em 0;
+                        font-size: 1.1em;
+                    }
+
+                    .mediaCleanerOutcomeSummary {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: .45em;
+                    }
+
+                    .mediaCleanerOutcomeLegend {
+                        display: grid;
+                        gap: .45em;
+                        margin: 0;
+                    }
+
+                    .mediaCleanerOutcomeLegendItem {
+                        display: grid;
+                        grid-template-columns: 8.5em minmax(0, 1fr);
+                        gap: .7em;
+                        align-items: start;
+                    }
+
+                    .mediaCleanerOutcomeLegendItem dt,
+                    .mediaCleanerOutcomeLegendItem dd {
+                        margin: 0;
+                    }
+
+                    .mediaCleanerDecisionGroup {
+                        padding: .7em .85em;
+                        border-left: 4px solid var(--jf-palette-divider, rgba(0, 0, 0, .12));
+                        background: var(--jf-palette-action-hover, rgba(0, 0, 0, .04));
+                    }
+
+                    .mediaCleanerDecisionGroup > summary {
+                        display: flex;
+                        flex-wrap: wrap;
+                        align-items: center;
+                        gap: .5em;
+                    }
+
+                    .mediaCleanerDecisionItemTitle {
+                        font-weight: 700;
+                    }
+
+                    .mediaCleanerDecisionList {
+                        display: grid;
+                        gap: .45em;
+                        margin: .75em 0 0;
+                        padding-left: 1.4em;
+                    }
+
+                    .mediaCleanerDecisionEntry {
+                        line-height: 1.6;
+                    }
+
+                    .mediaCleanerDecisionStage {
+                        font-weight: 700;
+                    }
+
+                    .mediaCleanerDecisionArrow {
+                        margin: 0 .35em;
+                        color: var(--jf-palette-text-secondary, rgba(0, 0, 0, .6));
+                    }
+
+                    .mediaCleanerDecisionRule {
+                        margin-left: .45em;
+                    }
+
+                    .mediaCleanerDecisionReason {
+                        margin-left: .45em;
+                    }
+
+                    .mediaCleanerDecisionBadge {
+                        display: inline-flex;
+                        align-items: center;
+                        min-height: 1.55em;
+                        padding: 0 .5em;
+                        border-radius: 4px;
+                        font-weight: 700;
+                        line-height: 1.55;
+                    }
+
+                    .mediaCleanerDecisionBadge-matched,
+                    .mediaCleanerDecisionBadge-planned {
+                        color: var(--jf-palette-success-contrastText, rgb(30, 70, 32));
+                        background: var(--jf-palette-success-main, rgb(237, 247, 237));
+                    }
+
+                    .mediaCleanerDecisionBadge-protected {
+                        color: var(--jf-palette-info-contrastText, rgb(1, 67, 97));
+                        background: var(--jf-palette-info-main, rgb(229, 246, 253));
+                    }
+
+                    .mediaCleanerDecisionBadge-suppressed,
+                    .mediaCleanerDecisionBadge-blocked {
+                        color: var(--jf-palette-error-contrastText, rgb(95, 33, 32));
+                        background: var(--jf-palette-error-main, rgb(253, 237, 237));
+                    }
+
+                    .mediaCleanerDecisionBadge-rejected {
+                        color: var(--jf-palette-warning-contrastText, rgb(102, 60, 0));
+                        background: var(--jf-palette-warning-main, rgb(255, 244, 229));
+                    }
+
+                    .mediaCleanerDecisionBadge-skipped {
+                        color: var(--jf-palette-text-secondary, rgba(0, 0, 0, .6));
+                        background: var(--jf-palette-action-selected, rgba(0, 0, 0, .08));
+                    }
+
+                    .mediaCleanerResultBadge-planned,
+                    .mediaCleanerRuleMatch-matched {
+                        color: var(--jf-palette-success-contrastText, rgb(30, 70, 32));
+                        background: var(--jf-palette-success-main, rgb(237, 247, 237));
+                    }
+
+                    .mediaCleanerResultBadge-suppressed,
+                    .mediaCleanerResultBadge-blocked {
+                        color: var(--jf-palette-error-contrastText, rgb(95, 33, 32));
+                        background: var(--jf-palette-error-main, rgb(253, 237, 237));
+                    }
+
+                    .mediaCleanerResultBadge-noaction,
+                    .mediaCleanerRuleMatch-rejected {
+                        color: var(--jf-palette-text-secondary, rgba(0, 0, 0, .7));
+                        background: var(--jf-palette-action-selected, rgba(0, 0, 0, .08));
+                    }
+
+                    .mediaCleanerDecisionResult {
+                        margin: .75em 0;
+                    }
+
+                    .mediaCleanerRuleDecisionCard {
+                        display: grid;
+                        gap: .7em;
+                        margin-top: .75em;
+                        padding: .75em;
+                        border: 1px solid var(--jf-palette-divider, rgba(128, 128, 128, .25));
+                        border-radius: 6px;
+                    }
+
+                    .mediaCleanerRuleDecisionHeader {
+                        display: flex;
+                        align-items: center;
+                        gap: .5em;
+                        flex-wrap: wrap;
+                    }
+
+                    .mediaCleanerRuleType,
+                    .mediaCleanerRuleMatch {
+                        padding: .15em .5em;
+                        border-radius: 4px;
+                        font-size: .82em;
+                    }
+
+                    .mediaCleanerRuleType {
+                        background: rgba(0, 164, 220, .14);
+                    }
+
+                    .mediaCleanerRuleSnapshot {
+                        display: grid;
+                        gap: .5em;
+                    }
+
+                    .mediaCleanerRuleSnapshot > div {
+                        display: grid;
+                        gap: .2em;
+                    }
+
+                    .mediaCleanerRuleSnapshot span {
+                        text-transform: uppercase;
+                        letter-spacing: .04em;
+                        font-size: .75em;
+                        opacity: .7;
+                    }
+
+                    .mediaCleanerRuleEvidence ul {
+                        margin: .35em 0 0;
+                        padding-left: 1.3em;
+                    }
+
+                    .mediaCleanerEvidenceRoles {
+                        font-size: .9em;
+                        opacity: .72;
+                    }
+
+                    .mediaCleanerViewRuleButton {
+                        justify-self: start;
+                    }
+
+                    .mediaCleanerTechnicalDetails {
+                        margin-top: .35em;
+                    }
+
+                    .mediaCleanerDecisionEmpty {
+                        padding: .8em;
+                        border-left: 4px solid var(--jf-palette-warning-main, #ed6c02);
+                        background: var(--jf-palette-Alert-warningFilledBg, rgb(255, 244, 229));
+                    }
+
+                    @media (max-width: 40em) {
+                        .mediaCleanerItemSearch {
+                            max-width: 100%;
+                        }
+
+                        .mediaCleanerItemSearch .inputContainer {
+                            flex: 1 1 auto;
+                            max-width: none;
+                        }
+
+                        .mediaCleanerOutcomeLegendItem {
+                            grid-template-columns: 1fr;
+                            gap: .25em;
+                        }
+                    }
+                </style>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function () {
+      var page = document.querySelector('#MediaCleanerConfigPageTroubleshooting');
+      function boot() {
+        import('/web/ConfigurationPage?name=MediaCleaner_Troubleshooting_js.js').then(function (mod) {
+          if (mod.default) mod.default(page, {});
+          page.dispatchEvent(new Event('viewshow'));
+        }).catch(function (e) { console.error(e); });
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+    })();
+    </script>
+</div>
