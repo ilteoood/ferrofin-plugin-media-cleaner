@@ -443,6 +443,7 @@ fn generate_report(force_new: bool) -> Result<CachedReport, String> {
 }
 
 fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
+    let current_user_id = request.user_id.as_deref().map(leaving::normalize_user_id);
     let method = request.method.to_uppercase();
     let query = request.query.as_str();
     let body_bytes = request.body.clone().unwrap_or_default();
@@ -626,7 +627,7 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
     }
     if let Some(rest) = path.strip_prefix("/api/LeavingSoon/Protections/Mine/Items/") {
         if method == "DELETE" {
-            let Some(user_id) = request.user_id.clone() else {
+            let Some(user_id) = current_user_id.clone() else {
                 return error_response(401, "Authentication required");
             };
             return match leaving::unprotect_own(&user_id, rest) {
@@ -638,14 +639,14 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
     if let Some(rest) = path.strip_prefix("/api/LeavingSoon/") {
         if let Some(item_id) = rest.strip_suffix("/Protection") {
             if method == "GET" {
-                let Some(user_id) = request.user_id.clone() else {
+                let Some(user_id) = current_user_id.clone() else {
                     return error_response(401, "Authentication required");
                 };
                 let cfg = config::load();
                 return json_response(200, detail_payload(&cfg, &user_id, item_id));
             }
             if method == "PUT" {
-                let Some(user_id) = request.user_id.clone() else {
+                let Some(user_id) = current_user_id.clone() else {
                     return error_response(401, "Authentication required");
                 };
                 let cfg = config::load();

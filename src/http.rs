@@ -150,6 +150,10 @@ impl<'a> Client<'a> {
         };
         let mut headers = vec![
             ("accept".to_owned(), "application/json".to_owned()),
+            (
+                "authorization".to_owned(),
+                format!("MediaBrowser Token=\"{}\"", self.cfg.api_key),
+            ),
             ("x-emby-token".to_owned(), self.cfg.api_key.clone()),
             ("x-mediabrowser-token".to_owned(), self.cfg.api_key.clone()),
         ];

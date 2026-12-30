@@ -61,10 +61,21 @@ pub struct State {
     pub initialized: bool,
 }
 
+pub fn normalize_user_id(id: &str) -> String {
+    id.chars()
+        .filter(|c| *c != '-')
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
 pub fn load_state() -> State {
-    host::get_state(STATE_KEY)
+    let mut state: State = host::get_state(STATE_KEY)
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for protection in &mut state.protections {
+        protection.user_id = normalize_user_id(&protection.user_id);
+    }
+    state
 }
 
 pub fn save_state(state: &State) -> Result<(), String> {
