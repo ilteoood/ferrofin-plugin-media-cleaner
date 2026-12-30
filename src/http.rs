@@ -1,6 +1,6 @@
 use crate::config::Config;
-use crate::time;
 use crate::host;
+use crate::time;
 use crate::{HttpRequest, LogLevel};
 use serde_json::Value;
 use std::cell::Cell;
@@ -45,9 +45,20 @@ pub struct Item {
 impl Item {
     pub fn full_name(&self) -> String {
         if self.kind == "Episode" {
-            format!("{} | S{:02}E{:02} | {}", self.series_name, self.parent_index.unwrap_or(0), self.index.unwrap_or(0), self.name)
+            format!(
+                "{} | S{:02}E{:02} | {}",
+                self.series_name,
+                self.parent_index.unwrap_or(0),
+                self.index.unwrap_or(0),
+                self.name
+            )
         } else if self.kind == "Season" {
-            format!("{} | S{:02} | {}", self.series_name, self.parent_index.unwrap_or_else(|| self.index.unwrap_or(0)), self.name)
+            format!(
+                "{} | S{:02} | {}",
+                self.series_name,
+                self.parent_index.unwrap_or_else(|| self.index.unwrap_or(0)),
+                self.name
+            )
         } else {
             self.name.clone()
         }
@@ -70,7 +81,9 @@ fn url_encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -105,14 +118,23 @@ pub fn query_get(query: &str, key: &str) -> Option<String> {
 
 impl<'a> Client<'a> {
     pub fn new(cfg: &'a Config) -> Self {
-        Self { cfg, now: Cell::new(None) }
+        Self {
+            cfg,
+            now: Cell::new(None),
+        }
     }
 
     fn base(&self) -> String {
         self.cfg.server_url.trim_end_matches('/').to_owned()
     }
 
-    pub fn raw(&self, method: &str, path: &str, body: Option<String>, content_type: &str) -> HttpResult {
+    pub fn raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<String>,
+        content_type: &str,
+    ) -> HttpResult {
         let base = self.base();
         if base.is_empty() {
             return Err("ServerUrl is not configured".to_owned());
@@ -152,7 +174,10 @@ impl<'a> Client<'a> {
         let (status, _, bytes) = self.raw(method, path, body, "application/json")?;
         if status >= 400 {
             let text = String::from_utf8_lossy(&bytes);
-            return Err(format!("HTTP {status}: {}", text.chars().take(300).collect::<String>()));
+            return Err(format!(
+                "HTTP {status}: {}",
+                text.chars().take(300).collect::<String>()
+            ));
         }
         if bytes.is_empty() {
             return Ok(Value::Null);
@@ -160,12 +185,14 @@ impl<'a> Client<'a> {
         serde_json::from_slice(&bytes).map_err(|e| format!("invalid JSON: {e}"))
     }
 
-    pub fn ensure_now(&self) -> i64 {
+    pub fn ensure_now(&self) -> Result<i64, String> {
         if let Some(n) = self.now.get() {
-            return n;
+            return Ok(n);
         }
-        let _ = self.json("GET", "/System/Info/Public", None);
-        self.now.get().unwrap_or(0)
+        self.json("GET", "/System/Info/Public", None)?;
+        self.now
+            .get()
+            .ok_or_else(|| "server did not return a Date header".to_owned())
     }
 
     pub fn users(&self) -> Result<Vec<User>, String> {
@@ -173,11 +200,20 @@ impl<'a> Client<'a> {
         let arr = v.as_array().cloned().unwrap_or_default();
         let mut users = Vec::new();
         for u in arr {
-            let id = u.get("Id").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let id = u
+                .get("Id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
             if id.is_empty() {
                 continue;
             }
-            let name = u.get("Name").or_else(|| u.get("Username")).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let name = u
+                .get("Name")
+                .or_else(|| u.get("Username"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
             users.push(User { id, name });
         }
         Ok(users)
@@ -201,8 +237,13 @@ impl<'a> Client<'a> {
                 (a.clone(), None)
             } else {
                 (
-                    v.get("Items").and_then(Value::as_array).cloned().unwrap_or_default(),
-                    v.get("TotalRecordCount").and_then(Value::as_u64).map(|x| x as usize),
+                    v.get("Items")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                    v.get("TotalRecordCount")
+                        .and_then(Value::as_u64)
+                        .map(|x| x as usize),
                 )
             };
             let count = arr.len();
@@ -222,18 +263,24 @@ impl<'a> Client<'a> {
 
     pub fn catalog(&self) -> Result<Catalog, String> {
         let users = self.users()?;
-        let now = self.ensure_now();
+        let now = self.ensure_now()?;
         if now == 0 {
             return Err("could not determine server time".to_owned());
         }
         let mut items: HashMap<String, Item> = HashMap::new();
         for user in &users {
             for raw in self.fetch_items(&user.id)? {
-                let id = raw.get("Id").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let id = raw
+                    .get("Id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
                 if id.is_empty() {
                     continue;
                 }
-                let item = items.entry(id.clone()).or_insert_with(|| parse_item(&raw, &id));
+                let item = items
+                    .entry(id.clone())
+                    .or_insert_with(|| parse_item(&raw, &id));
                 if let Some(playback) = parse_playback(&raw) {
                     item.playback.insert(user.id.clone(), playback);
                 }
@@ -250,9 +297,20 @@ impl<'a> Client<'a> {
     }
 
     pub fn delete_item(&self, id: &str) -> Result<(), String> {
-        let (status, _, body) = self.raw("DELETE", &format!("/Items/{}", url_encode(id)), None, "application/json")?;
+        let (status, _, body) = self.raw(
+            "DELETE",
+            &format!("/Items/{}", url_encode(id)),
+            None,
+            "application/json",
+        )?;
         if status >= 400 {
-            return Err(format!("DELETE /Items/{id} failed: HTTP {status} {}", String::from_utf8_lossy(&body).chars().take(200).collect::<String>()));
+            return Err(format!(
+                "DELETE /Items/{id} failed: HTTP {status} {}",
+                String::from_utf8_lossy(&body)
+                    .chars()
+                    .take(200)
+                    .collect::<String>()
+            ));
         }
         Ok(())
     }
@@ -260,7 +318,11 @@ impl<'a> Client<'a> {
     pub fn mark_unplayed(&self, user_id: &str, item_id: &str) -> Result<(), String> {
         let (status, _, _) = self.raw(
             "DELETE",
-            &format!("/Users/{}/PlayedItems/{}", url_encode(user_id), url_encode(item_id)),
+            &format!(
+                "/Users/{}/PlayedItems/{}",
+                url_encode(user_id),
+                url_encode(item_id)
+            ),
             None,
             "application/json",
         )?;
@@ -272,9 +334,20 @@ impl<'a> Client<'a> {
 
     pub fn update_tags(&self, item_id: &str, tags: &[String]) -> Result<(), String> {
         let body = serde_json::json!({ "Tags": tags }).to_string();
-        let (status, _, bytes) = self.raw("POST", &format!("/Items/{}", url_encode(item_id)), Some(body), "application/json")?;
+        let (status, _, bytes) = self.raw(
+            "POST",
+            &format!("/Items/{}", url_encode(item_id)),
+            Some(body),
+            "application/json",
+        )?;
         if status >= 400 {
-            return Err(format!("update tags failed: HTTP {status} {}", String::from_utf8_lossy(&bytes).chars().take(200).collect::<String>()));
+            return Err(format!(
+                "update tags failed: HTTP {status} {}",
+                String::from_utf8_lossy(&bytes)
+                    .chars()
+                    .take(200)
+                    .collect::<String>()
+            ));
         }
         Ok(())
     }
@@ -287,9 +360,18 @@ impl<'a> Client<'a> {
 fn parse_playback(raw: &Value) -> Option<Playback> {
     let ud = raw.get("UserData")?;
     let played = ud.get("Played").and_then(Value::as_bool).unwrap_or(false);
-    let position = ud.get("PlaybackPositionTicks").and_then(Value::as_i64).unwrap_or(0);
-    let last_played = ud.get("LastPlayedDate").and_then(Value::as_str).and_then(time::parse_rfc3339);
-    let is_favorite = ud.get("IsFavorite").and_then(Value::as_bool).unwrap_or(false);
+    let position = ud
+        .get("PlaybackPositionTicks")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let last_played = ud
+        .get("LastPlayedDate")
+        .and_then(Value::as_str)
+        .and_then(time::parse_rfc3339);
+    let is_favorite = ud
+        .get("IsFavorite")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(Playback {
         played,
         is_watching: !played && position > 0,
@@ -299,7 +381,10 @@ fn parse_playback(raw: &Value) -> Option<Playback> {
 }
 
 fn str_field(raw: &Value, key: &str) -> Option<String> {
-    raw.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
+    raw.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 fn opt_num(raw: &Value, key: &str) -> Option<i64> {
@@ -310,7 +395,12 @@ fn parse_item(raw: &Value, id: &str) -> Item {
     let tags = raw
         .get("Tags")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default();
     let series_id = str_field(raw, "SeriesId");
     let season_id = str_field(raw, "SeasonId");
@@ -319,7 +409,10 @@ fn parse_item(raw: &Value, id: &str) -> Item {
         kind: str_field(raw, "Type").unwrap_or_default(),
         name: str_field(raw, "Name").unwrap_or_default(),
         path: str_field(raw, "Path").unwrap_or_default(),
-        date_created: raw.get("DateCreated").and_then(Value::as_str).and_then(time::parse_rfc3339),
+        date_created: raw
+            .get("DateCreated")
+            .and_then(Value::as_str)
+            .and_then(time::parse_rfc3339),
         tags,
         series_id: series_id.clone(),
         season_id: season_id.clone(),
@@ -343,15 +436,24 @@ impl Catalog {
             match item.kind.as_str() {
                 "Episode" => {
                     if let Some(sid) = &item.series_id {
-                        by_series.entry(sid.clone()).or_default().push(item.id.clone());
+                        by_series
+                            .entry(sid.clone())
+                            .or_default()
+                            .push(item.id.clone());
                     }
                     if let Some(sid) = &item.season_id {
-                        by_season.entry(sid.clone()).or_default().push(item.id.clone());
+                        by_season
+                            .entry(sid.clone())
+                            .or_default()
+                            .push(item.id.clone());
                     }
                 }
                 "Season" => {
                     if let Some(sid) = &item.series_id {
-                        seasons_by_series.entry(sid.clone()).or_default().push(item.id.clone());
+                        seasons_by_series
+                            .entry(sid.clone())
+                            .or_default()
+                            .push(item.id.clone());
                     }
                 }
                 _ => {}
@@ -409,7 +511,12 @@ impl Catalog {
         rows.into_iter().map(|r| r.3).collect()
     }
 
-    fn first_last_season(&self, series_id: &str, seasons: &HashMap<String, Vec<String>>, first: bool) -> Option<String> {
+    fn first_last_season(
+        &self,
+        series_id: &str,
+        seasons: &HashMap<String, Vec<String>>,
+        first: bool,
+    ) -> Option<String> {
         let ids = seasons.get(series_id)?;
         let mut rows: Vec<(i64, String, String)> = Vec::new();
         for id in ids {
@@ -423,7 +530,10 @@ impl Catalog {
                 return None;
             }
         }
-        rows.first().or(rows.last()).map(|r| r.2.clone()).filter(|_| first || rows.len() <= 1)
+        rows.first()
+            .or(rows.last())
+            .map(|r| r.2.clone())
+            .filter(|_| first || rows.len() <= 1)
             .or_else(|| rows.last().map(|r| r.2.clone()))
     }
 

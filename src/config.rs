@@ -236,8 +236,39 @@ impl Default for Actions {
     }
 }
 
-fn legacy_rule(cfg: &Config, kind: &str, media_kind: &str, days: i32, not_played: i32, played_keep: &str, fav_keep: &str) -> Option<Rule> {
-    if days < 0 && not_played < 0 {
+fn normalize_numbers(value: &mut Value) {
+    match value {
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                if !f.is_finite() || f.fract() != 0.0 {
+                    let rounded = f.round() as i64;
+                    *n = serde_json::Number::from(rounded);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                normalize_numbers(item);
+            }
+        }
+        Value::Object(map) => {
+            for (_, item) in map {
+                normalize_numbers(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn legacy_rule(
+    cfg: &Config,
+    trigger_kind: &str,
+    media_kind: &str,
+    days: i32,
+    played_keep: &str,
+    fav_keep: &str,
+) -> Option<Rule> {
+    if days < 0 {
         return None;
     }
     let filters = Filters {
@@ -265,15 +296,14 @@ fn legacy_rule(cfg: &Config, kind: &str, media_kind: &str, days: i32, not_played
         ..Actions::default()
     };
     let trigger = Trigger {
-        kind: if days >= 0 { "Played" } else { "NotPlayed" }.to_owned(),
-        days: if days >= 0 { days } else { not_played },
-        ..Trigger::default()
+        kind: trigger_kind.to_owned(),
+        days,
+        played_keep_kind: played_keep.to_owned(),
+        count_as_not_played_after: cfg.count_as_not_played_after,
     };
-    let _ = kind;
-    let _ = played_keep;
     Some(Rule {
-        id: "legacy".to_owned(),
-        name: "Legacy".to_owned(),
+        id: format!("legacy-{media_kind}-{trigger_kind}").to_lowercase(),
+        name: format!("Legacy {media_kind} {trigger_kind}"),
         enabled: true,
         trigger,
         filters,
@@ -286,20 +316,65 @@ pub fn load() -> Config {
     let Ok(mut value): Result<Value, _> = serde_json::from_str(&raw) else {
         return Config::default();
     };
-    let mut cfg: Config = serde_json::from_value(value.clone()).unwrap_or_default();
-    if cfg.rules.is_empty() {
+    normalize_numbers(&mut value);
+    let mut cfg: Config = serde_json::from_value(value.clone()).unwrap_or_else(|e| {
+        crate::host::log(
+            crate::LogLevel::Error,
+            &format!("invalid configuration: {e}"),
+        );
+        Config::default()
+    });
+    if cfg.rules.is_empty() && cfg.config_version < 2 {
         let specs = [
-            ("movies", "Movie", cfg.keep_movies_for, cfg.keep_movies_not_played_for, cfg.keep_played_movies.clone(), cfg.keep_favorite_movies.clone()),
-            ("episodes", "Episode", cfg.keep_episodes_for, cfg.keep_episodes_not_played_for, cfg.keep_played_episodes.clone(), cfg.keep_favorite_episodes.clone()),
-            ("videos", "Video", cfg.keep_videos_for, cfg.keep_videos_not_played_for, cfg.keep_played_videos.clone(), cfg.keep_favorite_videos.clone()),
-            ("audio", "Audio", cfg.keep_audio_for, cfg.keep_audio_not_played_for, cfg.keep_played_audio.clone(), cfg.keep_favorite_audio.clone()),
-            ("audiobooks", "AudioBook", cfg.keep_audio_books_for, cfg.keep_audio_books_not_played_for, cfg.keep_played_audio_books.clone(), cfg.keep_favorite_audio_books.clone()),
+            (
+                "movies",
+                "Movie",
+                cfg.keep_movies_for,
+                cfg.keep_movies_not_played_for,
+                cfg.keep_played_movies.clone(),
+                cfg.keep_favorite_movies.clone(),
+            ),
+            (
+                "episodes",
+                "Episode",
+                cfg.keep_episodes_for,
+                cfg.keep_episodes_not_played_for,
+                cfg.keep_played_episodes.clone(),
+                cfg.keep_favorite_episodes.clone(),
+            ),
+            (
+                "videos",
+                "Video",
+                cfg.keep_videos_for,
+                cfg.keep_videos_not_played_for,
+                cfg.keep_played_videos.clone(),
+                cfg.keep_favorite_videos.clone(),
+            ),
+            (
+                "audio",
+                "Audio",
+                cfg.keep_audio_for,
+                cfg.keep_audio_not_played_for,
+                cfg.keep_played_audio.clone(),
+                cfg.keep_favorite_audio.clone(),
+            ),
+            (
+                "audiobooks",
+                "AudioBook",
+                cfg.keep_audio_books_for,
+                cfg.keep_audio_books_not_played_for,
+                cfg.keep_played_audio_books.clone(),
+                cfg.keep_favorite_audio_books.clone(),
+            ),
         ];
-        for (slug, kind, d1, d2, pk, fk) in specs {
-            if let Some(rule) = legacy_rule(&cfg, slug, kind, d1, d2, &pk, &fk) {
-                cfg.rules.push(rule);
+        for (_slug, kind, d1, d2, pk, fk) in specs {
+            for (trigger_kind, days) in [("Played", d1), ("NotPlayed", d2)] {
+                if let Some(rule) = legacy_rule(&cfg, trigger_kind, kind, days, &pk, &fk) {
+                    cfg.rules.push(rule);
+                }
             }
         }
+        cfg.config_version = 2;
     }
     let _ = &mut value;
     cfg

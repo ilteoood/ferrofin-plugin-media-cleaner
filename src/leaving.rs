@@ -1,12 +1,20 @@
 use crate::config::Config;
-use crate::core::{filter_users, BASE_KINDS};
+use crate::core;
+use crate::host;
 use crate::http::{Catalog, Client, Item};
 use crate::time::{self, DAY};
-use crate::host;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 const STATE_KEY: &str = "leaving_soon_state";
+static STATE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+fn state_lock() -> std::sync::MutexGuard<'static, ()> {
+    STATE_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "PascalCase", default)]
@@ -65,7 +73,11 @@ pub fn save_state(state: &State) -> Result<(), String> {
 }
 
 fn identity_hash(item: &Item) -> String {
-    let key = if item.path.is_empty() { &item.id } else { &item.path };
+    let key = if item.path.is_empty() {
+        &item.id
+    } else {
+        &item.path
+    };
     let mut h: u64 = 1469598103934665603;
     for b in key.bytes() {
         h ^= b as u64;
@@ -75,11 +87,22 @@ fn identity_hash(item: &Item) -> String {
 }
 
 fn new_id(rev: u64, idx: usize) -> String {
-    format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", rev as u32, (idx >> 16) as u16, (idx & 0xffff) as u16, 0, idx as u64 + 1)
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        rev as u32,
+        (idx >> 16) as u16,
+        (idx & 0xffff) as u16,
+        0,
+        idx as u64 + 1
+    )
 }
 
 pub fn disabled_error(cfg: &Config) -> Option<&'static str> {
-    if cfg.leaving_soon.enabled { None } else { Some("Leaving Soon is disabled") }
+    if cfg.leaving_soon.enabled {
+        None
+    } else {
+        Some("Leaving Soon is disabled")
+    }
 }
 
 pub fn protected_ids(state: &State) -> HashSet<String> {
@@ -104,79 +127,83 @@ fn base_playback_latest(item: &Item, users: &[String]) -> Option<i64> {
 }
 
 fn candidate_warnings(catalog: &Catalog, cfg: &Config, state: &State) -> Vec<Warning> {
-    let protected = protected_ids(state);
-    let mut by_item: HashMap<String, Warning> = HashMap::new();
     let fingerprint = crate::config::leaving_soon_fingerprint(cfg);
-    for rule in cfg.rules.iter().filter(|r| r.enabled && !r.id.is_empty() && r.actions.kind != "Protect") {
-        if rule.trigger.days < 0 {
+    let external = protected_ids(state);
+    let plan = core::build_plan(catalog, cfg, &external);
+    let rules: HashMap<&str, &crate::config::Rule> = cfg
+        .rules
+        .iter()
+        .filter(|r| r.enabled && !r.id.is_empty())
+        .map(|r| (r.id.as_str(), r))
+        .collect();
+    let mut by_item: HashMap<String, Warning> = HashMap::new();
+    for decision in plan.decisions.iter().filter(|d| d.status == "Planned") {
+        let Some(item) = catalog.items.get(&decision.item_id) else {
             continue;
-        }
-        let notice_override = rule.actions.notice_days_override;
-        let users = filter_users(&catalog.users, &rule.filters.user_ids, &rule.filters.users_mode);
-        let kinds: Vec<&str> = BASE_KINDS
-            .iter()
-            .copied()
-            .filter(|k| {
-                rule.filters.media_kinds.is_empty()
-                    || rule.filters.media_kinds.iter().any(|m| m == "All" || m == k)
-            })
-            .collect();
-        for item in catalog.items.values() {
-            if !kinds.contains(&item.kind.as_str()) {
+        };
+        let mut due: Option<i64> = None;
+        let mut notice_days = 0i32;
+        let mut rule_ids = Vec::new();
+        for (rule_id, _) in &decision.matched_rules {
+            let Some(rule) = rules.get(rule_id.as_str()) else {
                 continue;
-            }
-            let notice_days = notice_override.unwrap_or(cfg.leaving_soon.notice_days).max(0);
-            let due = match rule.trigger.kind.as_str() {
-                "Played" => {
-                    let latest = if users.is_empty() {
-                        base_playback_latest(item, &catalog.users.iter().map(|u| u.id.clone()).collect::<Vec<_>>())
+            };
+            let users = core::filter_users(
+                &catalog.users,
+                &rule.filters.user_ids,
+                &rule.filters.users_mode,
+            );
+            let all_user_ids: Vec<String> = catalog.users.iter().map(|u| u.id.clone()).collect();
+            let candidate_due = match rule.trigger.kind.as_str() {
+                "Played" => base_playback_latest(
+                    item,
+                    if users.is_empty() {
+                        &all_user_ids
                     } else {
-                        base_playback_latest(item, &users)
-                    };
-                    latest.map(|ts| ts + rule.trigger.days as i64 * DAY)
-                }
-                "NotPlayed" | "AddedAge" => item.date_created.map(|ts| ts + rule.trigger.days as i64 * DAY),
+                        &users
+                    },
+                )
+                .map(|ts| ts + rule.trigger.days as i64 * DAY),
+                "NotPlayed" | "AddedAge" => item
+                    .date_created
+                    .map(|ts| ts + rule.trigger.days as i64 * DAY),
                 _ => None,
             };
-            let Some(due) = due else { continue };
-            if due > catalog.now + notice_days as i64 * DAY {
-                continue;
+            if let Some(cd) = candidate_due {
+                due = Some(due.map_or(cd, |d| d.min(cd)));
             }
-            if let Some(existing) = by_item.get_mut(&item.id) {
-                if due < existing.not_before_delete_utc {
-                    existing.not_before_delete_utc = due;
-                }
-                if !existing.rule_ids.contains(&rule.id) {
-                    existing.rule_ids.push(rule.id.clone());
-                }
-                existing.notice_days = existing.notice_days.max(notice_days);
-                continue;
-            }
-            if protected.contains(&item.id) {
-                continue;
-            }
-            by_item.insert(
-                item.id.clone(),
-                Warning {
-                    item_id: item.id.clone(),
-                    kind: item.kind.clone(),
-                    name: item.full_name(),
-                    path: item.path.clone(),
-                    identity_hash: identity_hash(item),
-                    not_before_delete_utc: due,
-                    first_published_utc: None,
-                    notice_days,
-                    rule_ids: vec![rule.id.clone()],
-                    notice_generation: cfg.leaving_soon.notice_generation.clone(),
-                    configuration_fingerprint: fingerprint.clone(),
-                },
+            notice_days = notice_days.max(
+                rule.actions
+                    .notice_days_override
+                    .unwrap_or(cfg.leaving_soon.notice_days)
+                    .max(0),
             );
+            rule_ids.push(rule.id.clone());
         }
+        let Some(due) = due else { continue };
+        if due > catalog.now + notice_days as i64 * DAY {
+            continue;
+        }
+        let warning = Warning {
+            item_id: item.id.clone(),
+            kind: item.kind.clone(),
+            name: item.full_name(),
+            path: item.path.clone(),
+            identity_hash: identity_hash(item),
+            not_before_delete_utc: due,
+            first_published_utc: None,
+            notice_days,
+            rule_ids,
+            notice_generation: cfg.leaving_soon.notice_generation.clone(),
+            configuration_fingerprint: fingerprint.clone(),
+        };
+        by_item.insert(item.id.clone(), warning);
     }
     let mut warnings: Vec<Warning> = by_item.into_values().collect();
     for w in &mut warnings {
         if let Some(prev) = state.warnings.iter().find(|p| {
             p.item_id == w.item_id
+                && p.identity_hash == w.identity_hash
                 && p.notice_generation == w.notice_generation
                 && p.configuration_fingerprint == w.configuration_fingerprint
                 && p.not_before_delete_utc == w.not_before_delete_utc
@@ -188,28 +215,66 @@ fn candidate_warnings(catalog: &Catalog, cfg: &Config, state: &State) -> Vec<War
             w.first_published_utc = Some(catalog.now);
         }
     }
-    warnings.sort_by(|a, b| a.not_before_delete_utc.cmp(&b.not_before_delete_utc).then_with(|| a.name.cmp(&b.name)));
+    warnings.sort_by(|a, b| {
+        a.not_before_delete_utc
+            .cmp(&b.not_before_delete_utc)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     warnings
 }
 
+fn update_collection_chunked(
+    collection_id: &str,
+    add: &[String],
+    remove: &[String],
+) -> Result<(), String> {
+    for chunk in add.chunks(100) {
+        host::update_collection(collection_id, chunk, &[])?;
+    }
+    for chunk in remove.chunks(100) {
+        host::update_collection(collection_id, &[], chunk)?;
+    }
+    Ok(())
+}
+
+fn create_collection_chunked(name: &str, ids: &[String]) -> Result<String, String> {
+    if ids.is_empty() {
+        return Ok(String::new());
+    }
+    let collection_id = host::create_collection(name, &ids[..ids.len().min(100)])?;
+    for chunk in ids.chunks(100).skip(1) {
+        host::update_collection(&collection_id, chunk, &[])?;
+    }
+    Ok(collection_id)
+}
+
 pub fn refresh() -> Result<State, String> {
+    let _guard = state_lock();
     let cfg = crate::config::load();
     let client = Client::new(&cfg);
     let mut state = load_state();
     if !cfg.leaving_soon.enabled {
+        let mut update_error = None;
         if let Some(cid) = state.collection_id.clone() {
             let previous: Vec<String> = state.warnings.iter().map(|w| w.item_id.clone()).collect();
             if !previous.is_empty() {
-                let _ = host::update_collection(&cid, &[], &previous);
+                if let Err(e) = update_collection_chunked(&cid, &[], &previous) {
+                    update_error = Some(format!("collection update failed: {e}"));
+                }
             }
         }
-        state.warnings.clear();
-        state.protections.clear();
-        state.last_refresh_utc = Some(client.ensure_now());
-        state.last_refresh_error = None;
+        if update_error.is_none() {
+            state.warnings.clear();
+            state.collection_id = None;
+        }
+        state.last_refresh_utc = Some(client.ensure_now()?);
+        state.last_refresh_error = update_error.clone();
         state.configuration_fingerprint = crate::config::leaving_soon_fingerprint(&cfg);
         state.revision += 1;
         save_state(&state)?;
+        if let Some(e) = update_error {
+            return Err(e);
+        }
         return Ok(state);
     }
     let result = client.catalog();
@@ -230,7 +295,7 @@ pub fn refresh() -> Result<State, String> {
                 .get(&p.user_id)
                 .and_then(|pb| pb.last_played)
                 .is_some_and(|ts| ts >= p.created_at_utc);
-            !played_after
+            !played_after && identity_hash(item) == p.item_identity_hash
         } else {
             false
         }
@@ -242,29 +307,42 @@ pub fn refresh() -> Result<State, String> {
     let collection_result = if ids.is_empty() {
         if let Some(cid) = state.collection_id.clone() {
             let existing: Vec<String> = state.warnings.iter().map(|w| w.item_id.clone()).collect();
-            host::update_collection(&cid, &[], &existing).map(|_| cid)
+            update_collection_chunked(&cid, &[], &existing).map(|_| cid)
         } else {
             Ok(String::new())
         }
     } else if let Some(cid) = state.collection_id.clone() {
         let previous: Vec<String> = state.warnings.iter().map(|w| w.item_id.clone()).collect();
-        let add: Vec<String> = ids.iter().filter(|id| !previous.contains(id)).cloned().collect();
-        let remove: Vec<String> = previous.iter().filter(|id| !ids.contains(id)).cloned().collect();
-        host::update_collection(&cid, &add, &remove).map(|_| cid)
+        let add: Vec<String> = ids
+            .iter()
+            .filter(|id| !previous.contains(id))
+            .cloned()
+            .collect();
+        let remove: Vec<String> = previous
+            .iter()
+            .filter(|id| !ids.contains(id))
+            .cloned()
+            .collect();
+        update_collection_chunked(&cid, &add, &remove).map(|_| cid)
     } else {
-        host::create_collection(&cfg.leaving_soon.collection_name, &ids)
+        create_collection_chunked(&cfg.leaving_soon.collection_name, &ids)
     };
     match collection_result {
         Ok(cid) => {
             if !cid.is_empty() {
                 state.collection_id = Some(cid);
             }
+            state.warnings = warnings;
+            state.last_refresh_error = None;
         }
         Err(e) => {
+            state.collection_id = None;
             state.last_refresh_error = Some(format!("collection update failed: {e}"));
+            state.revision += 1;
+            save_state(&state)?;
+            return Err(e);
         }
     }
-    state.warnings = warnings;
     if state.last_refresh_error.is_none() || !state.initialized {
         state.last_refresh_utc = Some(now);
     }
@@ -280,11 +358,8 @@ fn protection_targets(catalog: &Catalog, item: &Item) -> Vec<String> {
     match item.kind.as_str() {
         "Season" => {
             for id in &item.episode_ids {
-                if let Some(e) = catalog.items.get(id) {
-                    let played = e.playback.get(&catalog.users.first().map(|u| u.id.clone()).unwrap_or_default()).is_some_and(|p| p.played);
-                    if !played {
-                        targets.push(id.clone());
-                    }
+                if catalog.items.contains_key(id) {
+                    targets.push(id.clone());
                 }
             }
         }
@@ -322,7 +397,12 @@ fn target_ids_with_parents(catalog: &Catalog, item_id: &str, notice_id: &str) ->
     ids
 }
 
-pub fn protect(cfg: &Config, user_id: &str, user_name: &str, item_id: &str) -> Result<usize, (u16, String)> {
+pub fn protect(
+    cfg: &Config,
+    user_id: &str,
+    user_name: &str,
+    item_id: &str,
+) -> Result<usize, (u16, String)> {
     if let Some(err) = disabled_error(cfg) {
         return Err((409, err.to_owned()));
     }
@@ -346,11 +426,44 @@ pub fn protect(cfg: &Config, user_id: &str, user_name: &str, item_id: &str) -> R
     if item.playback.get(user_id).is_some_and(|p| p.played) {
         return Err((409, "item is already played".to_owned()));
     }
+    let _guard = state_lock();
     let mut state = load_state();
+    let has_warning = state.warnings.iter().any(|w| {
+        w.item_id == item_id
+            || catalog.items.get(&w.item_id).is_some_and(|wi| {
+                wi.episode_ids.contains(&item_id.to_owned())
+                    || wi.season_id.as_deref() == Some(item_id)
+                    || wi.series_id.as_deref() == Some(item_id)
+            })
+            || catalog.items.get(item_id).is_some_and(|i| {
+                i.episode_ids.contains(&w.item_id)
+                    || i.season_id.as_deref() == Some(w.item_id.as_str())
+                    || i.series_id.as_deref() == Some(w.item_id.as_str())
+            })
+            || item.series_id.as_deref() == Some(w.item_id.as_str())
+            || item.season_id.as_deref() == Some(w.item_id.as_str())
+    });
+    if !has_warning {
+        return Err((409, "item is not currently leaving soon".to_owned()));
+    }
+    if state.protections.len() >= 5000
+        || state
+            .protections
+            .iter()
+            .filter(|p| p.user_id == user_id)
+            .count()
+            >= 1000
+    {
+        return Err((409, "protection limit reached".to_owned()));
+    }
     let now = catalog.now;
     let mut created = 0usize;
     for target in targets {
-        if state.protections.iter().any(|p| p.user_id == user_id && p.item_id == target && p.notice_item_id == item_id) {
+        if state
+            .protections
+            .iter()
+            .any(|p| p.user_id == user_id && p.item_id == target && p.notice_item_id == item_id)
+        {
             continue;
         }
         let idx = state.protections.len();
@@ -359,12 +472,24 @@ pub fn protect(cfg: &Config, user_id: &str, user_name: &str, item_id: &str) -> R
             item_id: target.clone(),
             notice_item_id: item_id.to_owned(),
             notice_item_name: item.full_name(),
-            item_name: catalog.items.get(&target).map(Item::full_name).unwrap_or_default(),
-            item_kind: catalog.items.get(&target).map(|i| i.kind.clone()).unwrap_or_else(|| item.kind.clone()),
+            item_name: catalog
+                .items
+                .get(&target)
+                .map(Item::full_name)
+                .unwrap_or_default(),
+            item_kind: catalog
+                .items
+                .get(&target)
+                .map(|i| i.kind.clone())
+                .unwrap_or_else(|| item.kind.clone()),
             user_id: user_id.to_owned(),
             user_name: user_name.to_owned(),
             created_at_utc: now,
-            item_identity_hash: catalog.items.get(&target).map(identity_hash).unwrap_or_default(),
+            item_identity_hash: catalog
+                .items
+                .get(&target)
+                .map(identity_hash)
+                .unwrap_or_default(),
             affected_item_ids: target_ids_with_parents(&catalog, &target, item_id),
         });
         created += 1;
@@ -375,9 +500,13 @@ pub fn protect(cfg: &Config, user_id: &str, user_name: &str, item_id: &str) -> R
 }
 
 pub fn unprotect_own(user_id: &str, item_id: &str) -> Result<(), (u16, String)> {
+    let _guard = state_lock();
     let mut state = load_state();
     let before = state.protections.len();
-    state.protections.retain(|p| !(p.user_id == user_id && (p.notice_item_id == item_id || p.item_id == item_id || p.protection_id == item_id)));
+    state.protections.retain(|p| {
+        !(p.user_id == user_id
+            && (p.notice_item_id == item_id || p.item_id == item_id || p.protection_id == item_id))
+    });
     if state.protections.len() == before {
         return Err((404, "protection not found".to_owned()));
     }
@@ -386,28 +515,32 @@ pub fn unprotect_own(user_id: &str, item_id: &str) -> Result<(), (u16, String)> 
     Ok(())
 }
 
-pub fn unprotect_by_id(id: &str) -> bool {
+pub fn unprotect_by_id(id: &str) -> Result<bool, String> {
+    let _guard = state_lock();
     let mut state = load_state();
     let before = state.protections.len();
     state.protections.retain(|p| p.protection_id != id);
     if state.protections.len() == before {
-        return false;
+        return Ok(false);
     }
     state.revision += 1;
-    let _ = save_state(&state);
-    true
+    save_state(&state)?;
+    Ok(true)
 }
 
-pub fn unprotect_admin_item(item_id: &str) -> bool {
+pub fn unprotect_admin_item(item_id: &str) -> Result<bool, String> {
+    let _guard = state_lock();
     let mut state = load_state();
     let before = state.protections.len();
-    state.protections.retain(|p| p.notice_item_id != item_id && p.item_id != item_id);
+    state
+        .protections
+        .retain(|p| p.notice_item_id != item_id && p.item_id != item_id);
     if state.protections.len() == before {
-        return false;
+        return Ok(false);
     }
     state.revision += 1;
-    let _ = save_state(&state);
-    true
+    save_state(&state)?;
+    Ok(true)
 }
 
 pub fn protection_count(state: &State) -> usize {

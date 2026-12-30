@@ -33,23 +33,38 @@ fn parse_ymd(s: &str) -> Option<(i64, i64, i64)> {
 
 pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let s = s.trim();
-    if s.len() < 10 {
+    if !s.is_ascii() || s.len() < 10 {
         return None;
     }
     let (y, m, d) = parse_ymd(&s[..10])?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
     let mut secs = days_from_civil(y, m, d) * DAY;
     if s.len() == 10 {
         return Some(secs);
+    }
+    if s.as_bytes().get(10) != Some(&b'T') && s.as_bytes().get(10) != Some(&b't') {
+        return None;
     }
     let rest = &s[11..];
     let (hms, offset) = if let Some(i) = rest.find(['Z', 'z', '+', '-']) {
         let off = &rest[i..];
         let o = if off.starts_with('Z') || off.starts_with('z') {
+            if off.len() != 1 {
+                return None;
+            }
             0
         } else {
+            if off.len() != 6 || off.as_bytes()[3] != b':' {
+                return None;
+            }
             let sign = if off.starts_with('-') { -1 } else { 1 };
             let oh: i64 = off[1..3].parse().ok()?;
             let om: i64 = off[4..6].parse().ok()?;
+            if oh > 23 || om > 59 {
+                return None;
+            }
             sign * (oh * 3600 + om * 60)
         };
         (&rest[..i], o)
@@ -62,6 +77,9 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let sec_part = parts.next().unwrap_or("0");
     let sec_str = sec_part.split('.').next().unwrap_or("0");
     let se: i64 = sec_str.parse().ok()?;
+    if h > 23 || mi > 59 || se > 60 {
+        return None;
+    }
     secs += h * 3600 + mi * 60 + se - offset;
     Some(secs)
 }
@@ -105,10 +123,22 @@ pub fn format_rfc3339(epoch: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_malformed_rfc3339() {
+        for input in [
+            "2024-01-01T00:00:00+05",
+            "2024-01-01T00:00:00+9999",
+            "2024-13-01T00:00:00Z",
+            "2024-01-01T\u{00e9}:00:00Z",
+            "2024-01-01T00:00:00Zjunk",
+        ] {
+            assert!(parse_rfc3339(input).is_none(), "{input}");
+        }
+    }
 
     #[test]
     fn parses_and_formats_rfc3339_roundtrip() {

@@ -15,6 +15,9 @@ jobs:
       # No toolchain action needed: the runner's rustup reads
       # rust-toolchain.toml and auto-installs the pinned channel + the
       # wasm32-wasip2 target on the first cargo invocation.
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
       - run: ./build.sh
       # Make the built component downloadable from the run (handy for testing
       # a branch before you cut a release).

@@ -79,7 +79,10 @@ function onFormSubmit(commons) {
         config.AllowDeleteIfPlayedBeforeAdded = page._mediaCleanerAllowDeleteIfPlayedBeforeAdded === true
         config.ServerUrl = page._mediaCleanerServerUrl || ''
         config.ApiKey = page._mediaCleanerApiKey || ''
-        config.LeavingSoon = page._mediaCleanerLeavingSoon
+        config.LeavingSoon = {
+            ...page._mediaCleanerLeavingSoon,
+            NoticeGeneration: config.LeavingSoon?.NoticeGeneration || 'initial',
+        }
 
         ApiClient.updatePluginConfiguration(commons.pluginId, config).then(result => {
             page._savedSettingsSnapshot = settingsSnapshot(page)
@@ -141,12 +144,13 @@ function normalizeLeavingSoon(value) {
         Enabled: value.Enabled === true,
         NoticeDays: noticeDays(value.NoticeDays),
         CollectionName: String(value.CollectionName || '').trim() || 'Leaving Soon',
+        NoticeGeneration: value.NoticeGeneration || 'initial',
     }
 }
 
 function noticeDays(value) {
     const number = Number(value)
-    return Number.isFinite(number) ? Math.max(0, number) : 7
+    return Number.isFinite(number) ? Math.max(0, Math.round(number)) : 7
 }
 
 function updateSaveStatus(page) {

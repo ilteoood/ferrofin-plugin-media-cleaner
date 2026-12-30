@@ -255,15 +255,15 @@ function updateItemControls(page) {
         return
     }
 
-    const hasMultiplePages = Boolean(reportId) && itemGroupCount > itemPageSize
+    const hasMultiplePages = Boolean(reportId) && totalItemGroupCount > itemPageSize
     controls.style.display = Boolean(reportId) && totalItemGroupCount > 0 ? 'block' : 'none'
     pager.style.display = hasMultiplePages ? 'flex' : 'none'
 
     const from = itemGroupCount === 0 ? 0 : itemPageStart + 1
-    const to = Math.min(itemGroupCount, itemPageStart + itemPageSize)
-    page.querySelector('#TroubleshootingItemPagerLabel').textContent = `${from}-${to} of ${itemGroupCount}${itemSearch ? ' matching' : ''}`
+    const to = Math.min(totalItemGroupCount, itemPageStart + itemPageSize)
+    page.querySelector('#TroubleshootingItemPagerLabel').textContent = `${from}-${to} of ${totalItemGroupCount}${itemSearch ? ' matching' : ''}`
     page.querySelector('#TroubleshootingButtonPrevItems').disabled = itemPageStart <= 0
-    page.querySelector('#TroubleshootingButtonNextItems').disabled = itemPageStart + itemPageSize >= itemGroupCount
+    page.querySelector('#TroubleshootingButtonNextItems').disabled = itemPageStart + itemPageSize >= totalItemGroupCount
     page.querySelector('#TroubleshootingButtonClearItemSearch').disabled = !itemSearch
     downloadButton.style.display = totalItemGroupCount > fullReportThreshold ? 'inline-flex' : 'none'
     downloadButton.disabled = !reportId || totalItemGroupCount <= fullReportThreshold

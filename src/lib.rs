@@ -6,11 +6,14 @@ mod bindings {
     });
 }
 
-use bindings::*;
 pub use bindings::ferrofin::plugin::host;
 pub use bindings::ferrofin::plugin::types::{HttpRequest, LogLevel, PluginRequest, PluginResponse};
+use bindings::*;
 use serde_json::{json, Value};
-use std::sync::{atomic::{AtomicU64, Ordering}, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex, OnceLock,
+};
 
 mod config;
 mod core;
@@ -48,7 +51,11 @@ fn response(status: u16, content_type: &str, body: Vec<u8>) -> PluginResponse {
 }
 
 fn json_response(status: u16, value: Value) -> PluginResponse {
-    response(status, "application/json", serde_json::to_vec(&value).unwrap_or_default())
+    response(
+        status,
+        "application/json",
+        serde_json::to_vec(&value).unwrap_or_default(),
+    )
 }
 
 fn error_response(status: u16, message: &str) -> PluginResponse {
@@ -84,21 +91,47 @@ fn html_escape(s: &str) -> String {
 
 fn page_by_name(name: &str) -> Vec<u8> {
     match name {
-        "MediaCleaner" => include_str!("../assets/web/general.html").as_bytes().to_vec(),
+        "MediaCleaner" => include_str!("../assets/web/general.html")
+            .as_bytes()
+            .to_vec(),
         "MediaCleaner_js.js" => include_str!("../assets/web/general.js").as_bytes().to_vec(),
-        "MediaCleaner_commons_js.js" => include_str!("../assets/web/commons.js").as_bytes().to_vec(),
-        "MediaCleaner_Advanced" => include_str!("../assets/web/advanced.html").as_bytes().to_vec(),
-        "MediaCleaner_Advanced_js.js" => include_str!("../assets/web/advanced.js").as_bytes().to_vec(),
-        "MediaCleaner_LeavingSoonReview" => include_str!("../assets/web/leavingSoonReview.html").as_bytes().to_vec(),
-        "MediaCleaner_LeavingSoonReview_js.js" => include_str!("../assets/web/leavingSoonReview.js").as_bytes().to_vec(),
-        "MediaCleaner_Troubleshooting" => include_str!("../assets/web/troubleshooting.html").as_bytes().to_vec(),
-        "MediaCleaner_Troubleshooting_js.js" => include_str!("../assets/web/troubleshooting.js").as_bytes().to_vec(),
-        "itemMenu.js" => include_str!("../assets/web/leavingSoonItemMenu.js").as_bytes().to_vec(),
+        "MediaCleaner_commons_js.js" => {
+            include_str!("../assets/web/commons.js").as_bytes().to_vec()
+        }
+        "MediaCleaner_Advanced" => include_str!("../assets/web/advanced.html")
+            .as_bytes()
+            .to_vec(),
+        "MediaCleaner_Advanced_js.js" => include_str!("../assets/web/advanced.js")
+            .as_bytes()
+            .to_vec(),
+        "MediaCleaner_LeavingSoonReview" => include_str!("../assets/web/leavingSoonReview.html")
+            .as_bytes()
+            .to_vec(),
+        "MediaCleaner_LeavingSoonReview_js.js" => {
+            include_str!("../assets/web/leavingSoonReview.js")
+                .as_bytes()
+                .to_vec()
+        }
+        "MediaCleaner_Troubleshooting" => include_str!("../assets/web/troubleshooting.html")
+            .as_bytes()
+            .to_vec(),
+        "MediaCleaner_Troubleshooting_js.js" => include_str!("../assets/web/troubleshooting.js")
+            .as_bytes()
+            .to_vec(),
+        "itemMenu.js" => include_str!("../assets/web/leavingSoonItemMenu.js")
+            .as_bytes()
+            .to_vec(),
         _ => vec![],
     }
 }
 
-fn decision_section(plan: &Plan, catalog_now: i64, start: usize, limit: usize, search: &str) -> (String, usize, usize) {
+fn decision_section(
+    plan: &Plan,
+    catalog_now: i64,
+    start: usize,
+    limit: usize,
+    search: &str,
+) -> (String, usize, usize) {
     let search_lc = search.to_lowercase();
     let filtered: Vec<_> = plan
         .decisions
@@ -112,13 +145,20 @@ fn decision_section(plan: &Plan, catalog_now: i64, start: usize, limit: usize, s
         .collect();
     let total = filtered.len();
     let page: Vec<_> = filtered.into_iter().skip(start).take(limit).collect();
+    let page_count = page.len();
     let mut html = String::from("<section class=\"mediaCleanerDecisionSection\" id=\"MediaCleanerItemDecisionSection\"><h3>Item-level decisions</h3>");
     if page.is_empty() {
-        html.push_str("<p class=\"mediaCleanerDecisionEmpty\">No matching item-level decisions.</p>");
+        html.push_str(
+            "<p class=\"mediaCleanerDecisionEmpty\">No matching item-level decisions.</p>",
+        );
     } else {
         html.push_str("<table class=\"mediaCleanerDecisionTable\"><thead><tr><th>Item</th><th>Status</th><th>Rules</th><th>Reasons</th></tr></thead><tbody>");
         for d in page {
-            let rules: Vec<String> = d.matched_rules.iter().map(|(id, name)| format!("{name} ({id})")).collect();
+            let rules: Vec<String> = d
+                .matched_rules
+                .iter()
+                .map(|(id, name)| format!("{name} ({id})"))
+                .collect();
             let reasons = d.reasons.join("; ");
             html.push_str(&format!(
                 "<tr><td><strong>{}</strong><div class=\"mediaCleanerDecisionMeta\">{} · {} · {}</div></td><td>{}</td><td>{}</td><td>{}</td></tr>",
@@ -134,37 +174,70 @@ fn decision_section(plan: &Plan, catalog_now: i64, start: usize, limit: usize, s
         html.push_str("</tbody></table>");
     }
     let _ = catalog_now;
-    html.push_str(&format!("<p class=\"mediaCleanerDecisionPager\">Showing {} of {} item-level decisions.</p></section>", if total == 0 { 0 } else { start.min(total) + 1.min(total - start.min(total)) }, total));
+    let shown_from = if page_count == 0 {
+        0
+    } else {
+        start.min(total) + 1
+    };
+    let shown_to = (start + page_count).min(total);
+    html.push_str(&format!("<p class=\"mediaCleanerDecisionPager\">Showing {shown_from}-{shown_to} of {total} item-level decisions.</p></section>"));
     (html, page_len(total, start, limit), total)
 }
 
 fn page_len(total: usize, start: usize, limit: usize) -> usize {
-    if start >= total { 0 } else { limit.min(total - start) }
+    if start >= total {
+        0
+    } else {
+        limit.min(total - start)
+    }
 }
 
 fn plan_summary_markdown(plan: &Plan, catalog_now: i64) -> String {
     let _ = catalog_now;
     let planned = plan.planned().len();
     let mut out = String::from("# Media Cleaner troubleshooting report\n\n");
-    out.push_str(&format!("- Decisions: {}\n- Planned deletions: {}\n\n", plan.decisions.len(), planned));
+    out.push_str(&format!(
+        "- Decisions: {}\n- Planned deletions: {}\n\n",
+        plan.decisions.len(),
+        planned
+    ));
     out.push_str("## Item-level decisions\n\n");
     for d in &plan.decisions {
-        let rules: Vec<String> = d.matched_rules.iter().map(|(_, name)| name.clone()).collect();
+        let rules: Vec<String> = d
+            .matched_rules
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect();
         out.push_str(&format!(
             "- **{}** — {} — rules: {} — {}\n",
             d.name,
             d.status,
-            if rules.is_empty() { "none".to_owned() } else { rules.join(", ") },
+            if rules.is_empty() {
+                "none".to_owned()
+            } else {
+                rules.join(", ")
+            },
             d.reasons.join("; ")
         ));
     }
     out.push_str("\n## Audit\n\n");
     for a in &plan.audit {
-        out.push_str(&format!("- {} | {} | rule {} ({}) | {} ({}) | {} | {}\n", a.stage, a.outcome, a.rule_name, a.rule_id, a.item_name, a.item_id, a.kind, a.reason));
+        out.push_str(&format!(
+            "- {} | {} | rule {} ({}) | {} ({}) | {} | {}\n",
+            a.stage, a.outcome, a.rule_name, a.rule_id, a.item_name, a.item_id, a.kind, a.reason
+        ));
     }
     out
 }
 
+fn sanitize_xml(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| {
+            matches!(*c, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
+        })
+        .collect()
+}
 
 fn to_xml(name: &str, value: &Value) -> String {
     match value {
@@ -179,7 +252,7 @@ fn to_xml(name: &str, value: &Value) -> String {
         Value::Null => format!("<{name} />"),
         Value::Bool(b) => format!("<{name}>{b}</{name}>"),
         Value::Number(n) => format!("<{name}>{n}</{name}>"),
-        Value::String(s) => format!("<{name}>{}</{name}>", html_escape(s)),
+        Value::String(s) => format!("<{name}>{}</{name}>", html_escape(&sanitize_xml(s))),
     }
 }
 
@@ -208,7 +281,7 @@ fn tag_rename(cfg: &Config, body: &Value, apply: bool) -> Result<Value, String> 
     let mut total = 0usize;
     for item in catalog.items.values() {
         total += 1;
-        let tags = catalog.tags_for(item);
+        let tags = &item.tags;
         let has_old = tags.iter().any(|t| t.eq_ignore_ascii_case(&old_tag));
         if !has_old {
             skipped += 1;
@@ -223,13 +296,20 @@ fn tag_rename(cfg: &Config, body: &Value, apply: bool) -> Result<Value, String> 
             updated += 1;
             continue;
         }
-        let mut next: Vec<String> = tags.iter().filter(|t| !t.eq_ignore_ascii_case(&old_tag)).cloned().collect();
+        let mut next: Vec<String> = tags
+            .iter()
+            .filter(|t| !t.eq_ignore_ascii_case(&old_tag))
+            .cloned()
+            .collect();
         next.push(new_tag.clone());
         match client.update_tags(&item.id, &next) {
             Ok(()) => updated += 1,
             Err(e) => {
                 errors += 1;
-                client.log(LogLevel::Error, &format!("tag rename failed for {}: {e}", item.id));
+                client.log(
+                    LogLevel::Error,
+                    &format!("tag rename failed for {}: {e}", item.id),
+                );
             }
         }
     }
@@ -258,7 +338,6 @@ fn status_payload() -> Value {
     })
 }
 
-
 fn detail_payload(cfg: &Config, user_id: &str, item_id: &str) -> Value {
     let state = leaving::load_state();
     let client = Client::new(cfg);
@@ -267,7 +346,11 @@ fn detail_payload(cfg: &Config, user_id: &str, item_id: &str) -> Value {
     let relevant: Vec<&leaving::Protection> = state
         .protections
         .iter()
-        .filter(|p| p.item_id == item_id || p.notice_item_id == item_id || warning.is_some_and(|w| w.item_id == p.notice_item_id || w.item_id == p.item_id))
+        .filter(|p| {
+            p.item_id == item_id
+                || p.notice_item_id == item_id
+                || warning.is_some_and(|w| w.item_id == p.notice_item_id || w.item_id == p.item_id)
+        })
         .collect();
     let own = relevant.iter().find(|p| p.user_id == user_id).copied();
     let other = relevant.iter().any(|p| p.user_id != user_id);
@@ -282,9 +365,17 @@ fn detail_payload(cfg: &Config, user_id: &str, item_id: &str) -> Value {
     } else {
         vec![]
     };
-    let protected_ids: Vec<String> = state.protections.iter().filter(|p| targets.contains(&p.item_id) || p.notice_item_id == item_id).map(|p| p.item_id.clone()).collect();
+    let protected_ids: Vec<String> = state
+        .protections
+        .iter()
+        .filter(|p| targets.contains(&p.item_id) || p.notice_item_id == item_id)
+        .map(|p| p.item_id.clone())
+        .collect();
     let protected_target_count = protected_ids.len();
-    let all_protected = !targets.is_empty() && targets.iter().all(|t| state.protections.iter().any(|p| &p.item_id == t));
+    let all_protected = !targets.is_empty()
+        && targets
+            .iter()
+            .all(|t| state.protections.iter().any(|p| &p.item_id == t));
     let is_protected = own.is_some();
     let can_remove = is_protected;
     let can_protect = warning.is_some() && !is_protected && !played && !all_protected;
@@ -293,7 +384,11 @@ fn detail_payload(cfg: &Config, user_id: &str, item_id: &str) -> Value {
     } else if other {
         "ProtectedByOtherUser"
     } else if let Some(w) = warning {
-        if w.not_before_delete_utc > catalog.as_ref().map(|c| c.now).unwrap_or(0) { "NoticeActive" } else { "Ready" }
+        if w.not_before_delete_utc > catalog.as_ref().map(|c| c.now).unwrap_or(0) {
+            "NoticeActive"
+        } else {
+            "Ready"
+        }
     } else {
         ""
     };
@@ -314,9 +409,16 @@ fn detail_payload(cfg: &Config, user_id: &str, item_id: &str) -> Value {
 }
 
 fn admin_protections(cfg: &Config, state: &leaving::State, query: &str) -> Value {
-    let start: usize = query_get(query, "startIndex").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let limit: usize = query_get(query, "limit").and_then(|v| v.parse().ok()).unwrap_or(50).clamp(1, 500);
-    let search = query_get(query, "search").unwrap_or_default().to_lowercase();
+    let start: usize = query_get(query, "startIndex")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let limit: usize = query_get(query, "limit")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+    let search = query_get(query, "search")
+        .unwrap_or_default()
+        .to_lowercase();
     let catalog = Client::new(cfg).catalog().ok();
     let mut rows: Vec<Value> = Vec::new();
     for p in &state.protections {
@@ -327,8 +429,14 @@ fn admin_protections(cfg: &Config, state: &leaving::State, query: &str) -> Value
         if !matches {
             continue;
         }
-        let count = state.protections.iter().filter(|x| x.notice_item_id == p.notice_item_id).count();
-        let available = catalog.as_ref().is_none_or(|c| c.items.contains_key(&p.item_id));
+        let count = state
+            .protections
+            .iter()
+            .filter(|x| x.notice_item_id == p.notice_item_id)
+            .count();
+        let available = catalog
+            .as_ref()
+            .is_none_or(|c| c.items.contains_key(&p.item_id));
         rows.push(json!({
             "ProtectionId": p.protection_id,
             "NoticeItemId": p.notice_item_id,
@@ -348,7 +456,8 @@ fn admin_protections(cfg: &Config, state: &leaving::State, query: &str) -> Value
 
 fn report_response(report: &CachedReport, start: usize, limit: usize, search: &str) -> Value {
     let markdown = plan_summary_markdown(&report.plan, report.catalog_time);
-    let (html, count, total) = decision_section(&report.plan, report.catalog_time, start, limit, search);
+    let (html, count, total) =
+        decision_section(&report.plan, report.catalog_time, start, limit, search);
     json!({
         "ReportId": report.id,
         "FormattedHtml": html,
@@ -375,13 +484,24 @@ fn generate_report(force_new: bool) -> Result<CachedReport, String> {
     let cfg = config::load();
     let client = Client::new(&cfg);
     let catalog = client.catalog()?;
-    let external: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let state = leaving::load_state();
+    let external = leaving::protected_ids(&state);
     let plan = core::build_plan(&catalog, &cfg, &external);
-    let now = client.ensure_now();
-    let report = CachedReport { id: report_id(), created: now, catalog_time: catalog.now, plan };
+    let now = client.ensure_now()?;
+    let report = CachedReport {
+        id: report_id(),
+        created: now,
+        catalog_time: catalog.now,
+        plan,
+    };
     if let Ok(mut guard) = reports().lock() {
         guard.retain(|r| now - r.created < 900 || !force_new);
-        guard.push(CachedReport { id: report.id.clone(), created: report.created, catalog_time: report.catalog_time, plan: report.plan.clone() });
+        guard.push(CachedReport {
+            id: report.id.clone(),
+            created: report.created,
+            catalog_time: report.catalog_time,
+            plan: report.plan.clone(),
+        });
         if guard.len() > 3 {
             let drain = guard.len() - 3;
             guard.drain(0..drain);
@@ -395,13 +515,40 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
     let query = request.query.as_str();
     let body_bytes = request.body.clone().unwrap_or_default();
     let body_json: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
+    let admin_route = path == "/api/Status"
+        || path == "/api/ConfigBackup"
+        || path == "/api/PreviewTagReplacement"
+        || path == "/api/ReplaceTag"
+        || path == "/api/Report"
+        || path == "/api/ReportItems"
+        || path == "/api/ReportIssueMarkdown"
+        || path == "/api/ReportIssueSource"
+        || path.starts_with("/api/LeavingSoon/Admin/");
+    if admin_route && !request.is_admin {
+        return if request.is_authenticated {
+            error_response(403, "Administrator access required")
+        } else {
+            error_response(401, "Authentication required")
+        };
+    }
+    if !admin_route && !request.is_authenticated {
+        return error_response(401, "Authentication required");
+    }
     if path == "/api/Status" && method == "GET" {
         return json_response(200, status_payload());
     }
     if path == "/api/ConfigBackup" && method == "GET" {
         let cfg = config::load();
-        let value = serde_json::to_value(&cfg).unwrap_or(Value::Null);
-        let xml = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>{}\n", to_xml("PluginConfiguration", &value));
+        let mut value = serde_json::to_value(&cfg).unwrap_or(Value::Null);
+        if let Some(obj) = value.as_object_mut() {
+            if !cfg.api_key.is_empty() {
+                obj.insert("ApiKey".to_owned(), Value::String("***".to_owned()));
+            }
+        }
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>{}\n",
+            to_xml("PluginConfiguration", &value)
+        );
         return response(200, "application/xml; charset=utf-8", xml.into_bytes());
     }
     if path == "/api/PreviewTagReplacement" && method == "POST" {
@@ -436,8 +583,13 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
         let Some(report) = cached_report(&report_id_value) else {
             return error_response(404, "This troubleshooting report has expired. Use Refresh report to generate a new snapshot.");
         };
-        let start: usize = query_get(query, "start").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let limit: usize = query_get(query, "limit").and_then(|v| v.parse().ok()).unwrap_or(100).clamp(1, 500);
+        let start: usize = query_get(query, "start")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let limit: usize = query_get(query, "limit")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100)
+            .clamp(1, 500);
         let search = query_get(query, "search").unwrap_or_default();
         return json_response(200, report_response(&report, start, limit, &search));
     }
@@ -454,11 +606,17 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
         let Some(report) = cached_report(&report_id_value) else {
             return error_response(404, "This troubleshooting report has expired. Use Refresh report to generate a new snapshot.");
         };
-        return json_response(200, json!({"IssueMarkdown": plan_summary_markdown(&report.plan, report.catalog_time)}));
+        return json_response(
+            200,
+            json!({"IssueMarkdown": plan_summary_markdown(&report.plan, report.catalog_time)}),
+        );
     }
     if path == "/api/LeavingSoon/Admin/Refresh" && method == "POST" {
         return match leaving::refresh() {
-            Ok(state) => json_response(200, json!({"Ok": true, "Warnings": leaving::warning_count(&state), "Protections": leaving::protection_count(&state), "LastRefreshUtc": leaving::last_refresh_display(&state)})),
+            Ok(state) => json_response(
+                200,
+                json!({"Ok": true, "Warnings": leaving::warning_count(&state), "Protections": leaving::protection_count(&state), "LastRefreshUtc": leaving::last_refresh_display(&state)}),
+            ),
             Err(e) => error_response(502, &e),
         };
     }
@@ -469,13 +627,21 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
     }
     if let Some(rest) = path.strip_prefix("/api/LeavingSoon/Admin/Protections/") {
         if method == "DELETE" {
-            return if leaving::unprotect_by_id(rest) { json_response(200, json!({"Removed": true})) } else { error_response(404, "Protection not found") };
+            return match leaving::unprotect_by_id(rest) {
+                Ok(true) => json_response(200, json!({"Removed": true})),
+                Ok(false) => error_response(404, "Protection not found"),
+                Err(e) => error_response(500, &e),
+            };
         }
     }
     if let Some(rest) = path.strip_prefix("/api/LeavingSoon/Admin/Items/") {
         if let Some(item_id) = rest.strip_suffix("/Protections") {
             if method == "DELETE" {
-                return if leaving::unprotect_admin_item(item_id) { json_response(200, json!({"Removed": true})) } else { error_response(404, "Protection not found") };
+                return match leaving::unprotect_admin_item(item_id) {
+                    Ok(true) => json_response(200, json!({"Removed": true})),
+                    Ok(false) => error_response(404, "Protection not found"),
+                    Err(e) => error_response(500, &e),
+                };
             }
         }
     }
@@ -484,7 +650,11 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
             if method == "GET" {
                 let state = leaving::load_state();
                 let is_owned = state.collection_id.as_deref() == Some(collection_id);
-                let items = if is_owned { leaving::collection_cards(&state, collection_id) } else { vec![] };
+                let items = if is_owned {
+                    leaving::collection_cards(&state, collection_id)
+                } else {
+                    vec![]
+                };
                 let items: Vec<Value> = items
                     .into_iter()
                     .map(|mut v| {
@@ -496,7 +666,10 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
                         v
                     })
                     .collect();
-                return json_response(200, json!({"IsOwned": is_owned, "CollectionId": collection_id, "Items": items}));
+                return json_response(
+                    200,
+                    json!({"IsOwned": is_owned, "CollectionId": collection_id, "Items": items}),
+                );
             }
         }
     }
@@ -514,8 +687,10 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
     if let Some(rest) = path.strip_prefix("/api/LeavingSoon/") {
         if let Some(item_id) = rest.strip_suffix("/Protection") {
             if method == "GET" {
+                let Some(user_id) = request.user_id.clone() else {
+                    return error_response(401, "Authentication required");
+                };
                 let cfg = config::load();
-                let user_id = request.user_id.clone().unwrap_or_default();
                 return json_response(200, detail_payload(&cfg, &user_id, item_id));
             }
             if method == "PUT" {
@@ -540,7 +715,11 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
 
 fn handle_item_menu() -> PluginResponse {
     let js = include_str!("../assets/web/leavingSoonItemMenu.js");
-    response(200, "application/javascript; charset=utf-8", js.as_bytes().to_vec())
+    response(
+        200,
+        "application/javascript; charset=utf-8",
+        js.as_bytes().to_vec(),
+    )
 }
 
 fn handle_page(name: &str) -> Option<PluginResponse> {
@@ -561,7 +740,11 @@ fn handle_page(name: &str) -> Option<PluginResponse> {
     ];
     let found = known.iter().find(|k| k.eq_ignore_ascii_case(name))?;
     let bytes = page_by_name(found);
-    let content_type = if found.ends_with(".js") { "application/javascript; charset=utf-8" } else { "text/html; charset=utf-8" };
+    let content_type = if found.ends_with(".js") {
+        "application/javascript; charset=utf-8"
+    } else {
+        "text/html; charset=utf-8"
+    };
     Some(response(200, content_type, bytes))
 }
 
@@ -625,13 +808,13 @@ impl Guest for Plugin {
 
     fn web_transforms() -> Vec<WebTransform> {
         let id = env!("FERROFIN_PLUGIN_GUID");
-        vec![
-            WebTransform {
-                path_pattern: "^index\\.html$".to_owned(),
-                search: "</body>".to_owned(),
-                replace: format!("<script type=\"module\" src=\"/Plugins/{id}/web/itemMenu.js\"></script></body>"),
-            },
-        ]
+        vec![WebTransform {
+            path_pattern: "^index\\.html$".to_owned(),
+            search: "</body>".to_owned(),
+            replace: format!(
+                "<script type=\"module\" src=\"/Plugins/{id}/web/itemMenu.js\"></script></body>"
+            ),
+        }]
     }
 
     fn handle_request(request: PluginRequest) -> PluginResponse {
@@ -668,13 +851,16 @@ impl Guest for Plugin {
             TaskDescriptor {
                 id: "MediaCleanup".to_owned(),
                 name: "Media Cleaner".to_owned(),
-                description: "Deletes played and old media according to the configured cleanup rules.".to_owned(),
+                description:
+                    "Deletes played and old media according to the configured cleanup rules."
+                        .to_owned(),
                 category: env!("FERROFIN_PLUGIN_NAME").to_owned(),
             },
             TaskDescriptor {
                 id: "LeavingSoonRefresh".to_owned(),
                 name: "Media Cleaner Leaving Soon refresh".to_owned(),
-                description: "Refreshes the Leaving Soon warnings, collection and deadline state.".to_owned(),
+                description: "Refreshes the Leaving Soon warnings, collection and deadline state."
+                    .to_owned(),
                 category: env!("FERROFIN_PLUGIN_NAME").to_owned(),
             },
         ]
@@ -686,17 +872,34 @@ impl Guest for Plugin {
                 let cfg = config::load();
                 let client = Client::new(&cfg);
                 let catalog = client.catalog()?;
-                let external = std::collections::HashSet::new();
+                let state = leaving::load_state();
+                let external = leaving::protected_ids(&state);
                 let plan = core::build_plan(&catalog, &cfg, &external);
                 let (deleted, failed, errors) = core::apply_plan(&client, &plan);
-                host::log(LogLevel::Info, &format!("Media Cleaner deleted {deleted} item(s), {failed} failure(s)"));
+                host::log(
+                    LogLevel::Info,
+                    &format!("Media Cleaner deleted {deleted} item(s), {failed} failure(s)"),
+                );
                 if !errors.is_empty() {
-                    host::log(LogLevel::Error, &format!("Media Cleaner errors: {}", errors.join("; ")));
+                    host::log(
+                        LogLevel::Error,
+                        &format!("Media Cleaner errors: {}", errors.join("; ")),
+                    );
                 }
                 if cfg.leaving_soon.enabled {
                     match leaving::refresh() {
-                        Ok(state) => host::log(LogLevel::Info, &format!("Leaving Soon refreshed: {} warning(s), {} protection(s)", leaving::warning_count(&state), leaving::protection_count(&state))),
-                        Err(e) => host::log(LogLevel::Error, &format!("Leaving Soon refresh failed: {e}")),
+                        Ok(state) => host::log(
+                            LogLevel::Info,
+                            &format!(
+                                "Leaving Soon refreshed: {} warning(s), {} protection(s)",
+                                leaving::warning_count(&state),
+                                leaving::protection_count(&state)
+                            ),
+                        ),
+                        Err(e) => host::log(
+                            LogLevel::Error,
+                            &format!("Leaving Soon refresh failed: {e}"),
+                        ),
                     }
                 }
                 if failed > 0 {
@@ -707,7 +910,14 @@ impl Guest for Plugin {
             }
             "LeavingSoonRefresh" => {
                 let state = leaving::refresh()?;
-                host::log(LogLevel::Info, &format!("Leaving Soon refreshed: {} warning(s), {} protection(s)", leaving::warning_count(&state), leaving::protection_count(&state)));
+                host::log(
+                    LogLevel::Info,
+                    &format!(
+                        "Leaving Soon refreshed: {} warning(s), {} protection(s)",
+                        leaving::warning_count(&state),
+                        leaving::protection_count(&state)
+                    ),
+                );
                 Ok(())
             }
             other => Err(format!("unknown task `{other}`")),
@@ -720,7 +930,10 @@ impl Guest for Plugin {
         Ok(vec![])
     }
 
-    fn metadata_lookup(_item: ItemSummary, _provider_ids: Vec<(String, String)>) -> Result<Option<MetadataResult>, String> {
+    fn metadata_lookup(
+        _item: ItemSummary,
+        _provider_ids: Vec<(String, String)>,
+    ) -> Result<Option<MetadataResult>, String> {
         Ok(None)
     }
 }
@@ -734,6 +947,9 @@ mod tests {
     #[test]
     fn xml_escapes_strings() {
         let xml = to_xml("PluginConfiguration", &json!({"Name": "A & B <C>"}));
-        assert_eq!(xml, "<PluginConfiguration><Name>A &amp; B &lt;C&gt;</Name></PluginConfiguration>");
+        assert_eq!(
+            xml,
+            "<PluginConfiguration><Name>A &amp; B &lt;C&gt;</Name></PluginConfiguration>"
+        );
     }
 }
