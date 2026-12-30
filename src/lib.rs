@@ -19,6 +19,7 @@ mod config;
 mod core;
 mod http;
 mod leaving;
+mod report;
 mod time;
 
 use config::Config;
@@ -30,6 +31,10 @@ struct CachedReport {
     created: i64,
     catalog_time: i64,
     plan: Plan,
+    users: Vec<http::User>,
+    plugin_config: String,
+    jellyfin_version: String,
+    groups: Vec<report::ItemDecisionGroup>,
 }
 
 fn reports() -> &'static Mutex<Vec<CachedReport>> {
@@ -125,111 +130,6 @@ fn page_by_name(name: &str) -> Vec<u8> {
     }
 }
 
-fn decision_section(
-    plan: &Plan,
-    catalog_now: i64,
-    start: usize,
-    limit: usize,
-    search: &str,
-) -> (String, usize, usize) {
-    let search_lc = search.to_lowercase();
-    let filtered: Vec<_> = plan
-        .decisions
-        .iter()
-        .filter(|d| {
-            search_lc.is_empty()
-                || d.name.to_lowercase().contains(&search_lc)
-                || d.path.to_lowercase().contains(&search_lc)
-                || d.item_id.to_lowercase().contains(&search_lc)
-        })
-        .collect();
-    let total = filtered.len();
-    let page: Vec<_> = filtered.into_iter().skip(start).take(limit).collect();
-    let page_count = page.len();
-    let mut html = String::from("<section class=\"mediaCleanerDecisionSection\" id=\"MediaCleanerItemDecisionSection\"><h3>Item-level decisions</h3>");
-    if page.is_empty() {
-        html.push_str(
-            "<p class=\"mediaCleanerDecisionEmpty\">No matching item-level decisions.</p>",
-        );
-    } else {
-        html.push_str("<table class=\"mediaCleanerDecisionTable\"><thead><tr><th>Item</th><th>Status</th><th>Rules</th><th>Reasons</th></tr></thead><tbody>");
-        for d in page {
-            let rules: Vec<String> = d
-                .matched_rules
-                .iter()
-                .map(|(id, name)| format!("{name} ({id})"))
-                .collect();
-            let reasons = d.reasons.join("; ");
-            html.push_str(&format!(
-                "<tr><td><strong>{}</strong><div class=\"mediaCleanerDecisionMeta\">{} · {} · {}</div></td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                html_escape(&d.name),
-                html_escape(&d.kind),
-                html_escape(&d.path),
-                html_escape(&d.item_id),
-                html_escape(&d.status),
-                html_escape(&rules.join(", ")),
-                html_escape(&reasons),
-            ));
-        }
-        html.push_str("</tbody></table>");
-    }
-    let _ = catalog_now;
-    let shown_from = if page_count == 0 {
-        0
-    } else {
-        start.min(total) + 1
-    };
-    let shown_to = (start + page_count).min(total);
-    html.push_str(&format!("<p class=\"mediaCleanerDecisionPager\">Showing {shown_from}-{shown_to} of {total} item-level decisions.</p></section>"));
-    (html, page_len(total, start, limit), total)
-}
-
-fn page_len(total: usize, start: usize, limit: usize) -> usize {
-    if start >= total {
-        0
-    } else {
-        limit.min(total - start)
-    }
-}
-
-fn plan_summary_markdown(plan: &Plan, catalog_now: i64) -> String {
-    let _ = catalog_now;
-    let planned = plan.planned().len();
-    let mut out = String::from("# Media Cleaner troubleshooting report\n\n");
-    out.push_str(&format!(
-        "- Decisions: {}\n- Planned deletions: {}\n\n",
-        plan.decisions.len(),
-        planned
-    ));
-    out.push_str("## Item-level decisions\n\n");
-    for d in &plan.decisions {
-        let rules: Vec<String> = d
-            .matched_rules
-            .iter()
-            .map(|(_, name)| name.clone())
-            .collect();
-        out.push_str(&format!(
-            "- **{}** — {} — rules: {} — {}\n",
-            d.name,
-            d.status,
-            if rules.is_empty() {
-                "none".to_owned()
-            } else {
-                rules.join(", ")
-            },
-            d.reasons.join("; ")
-        ));
-    }
-    out.push_str("\n## Audit\n\n");
-    for a in &plan.audit {
-        out.push_str(&format!(
-            "- {} | {} | rule {} ({}) | {} ({}) | {} | {}\n",
-            a.stage, a.outcome, a.rule_name, a.rule_id, a.item_name, a.item_id, a.kind, a.reason
-        ));
-    }
-    out
-}
-
 fn sanitize_xml(value: &str) -> String {
     value
         .chars()
@@ -239,7 +139,7 @@ fn sanitize_xml(value: &str) -> String {
         .collect()
 }
 
-fn to_xml(name: &str, value: &Value) -> String {
+pub(crate) fn to_xml(name: &str, value: &Value) -> String {
     match value {
         Value::Object(map) => {
             let inner: String = map.iter().map(|(k, v)| to_xml(k, v)).collect();
@@ -455,18 +355,41 @@ fn admin_protections(cfg: &Config, state: &leaving::State, query: &str) -> Value
 }
 
 fn report_response(report: &CachedReport, start: usize, limit: usize, search: &str) -> Value {
-    let markdown = plan_summary_markdown(&report.plan, report.catalog_time);
-    let (html, count, total) =
-        decision_section(&report.plan, report.catalog_time, start, limit, search);
+    let groups = report::filter_groups(&report.groups, search);
+    let limit = report::clamp_item_limit(limit);
+    let html = report::formatted_html_page(
+        &report.plan,
+        &report.users,
+        &report.plugin_config,
+        &report.jellyfin_version,
+        env!("CARGO_PKG_VERSION"),
+        &groups,
+        start,
+        limit,
+    );
     json!({
         "ReportId": report.id,
         "FormattedHtml": html,
-        "IssueMarkdown": markdown,
-        "ItemGroupCount": count,
-        "TotalItemGroupCount": total,
+        "IssueMarkdown": "",
+        "ItemGroupCount": groups.len(),
+        "TotalItemGroupCount": groups.len(),
         "ItemPageSize": limit,
         "Start": start,
         "Limit": limit,
+    })
+}
+
+fn report_items_response(report: &CachedReport, start: usize, limit: usize, search: &str) -> Value {
+    let groups = report::filter_groups(&report.groups, search);
+    let limit = report::clamp_item_limit(limit);
+    let html = report::item_decision_report(&groups, &report.users, start, limit);
+    json!({
+        "ReportId": report.id,
+        "Start": start,
+        "Limit": limit,
+        "ItemGroupCount": groups.len(),
+        "TotalItemGroupCount": groups.len(),
+        "FormattedHtml": html,
     })
 }
 
@@ -477,6 +400,10 @@ fn cached_report(id: &str) -> Option<CachedReport> {
         created: r.created,
         catalog_time: r.catalog_time,
         plan: r.plan.clone(),
+        users: r.users.clone(),
+        plugin_config: r.plugin_config.clone(),
+        jellyfin_version: r.jellyfin_version.clone(),
+        groups: r.groups.clone(),
     })
 }
 
@@ -488,11 +415,16 @@ fn generate_report(force_new: bool) -> Result<CachedReport, String> {
     let external = leaving::protected_ids(&state);
     let plan = core::build_plan(&catalog, &cfg, &external);
     let now = client.ensure_now()?;
+    let groups = report::build_item_groups(&plan, &cfg);
     let report = CachedReport {
         id: report_id(),
         created: now,
         catalog_time: catalog.now,
         plan,
+        users: catalog.users.clone(),
+        plugin_config: report::config_xml(&cfg),
+        jellyfin_version: client.server_version(),
+        groups,
     };
     if let Ok(mut guard) = reports().lock() {
         guard.retain(|r| now - r.created < 900 || !force_new);
@@ -501,6 +433,10 @@ fn generate_report(force_new: bool) -> Result<CachedReport, String> {
             created: report.created,
             catalog_time: report.catalog_time,
             plan: report.plan.clone(),
+            users: report.users.clone(),
+            plugin_config: report.plugin_config.clone(),
+            jellyfin_version: report.jellyfin_version.clone(),
+            groups: report.groups.clone(),
         });
         if guard.len() > 3 {
             let drain = guard.len() - 3;
@@ -569,12 +505,18 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
         let requested = query_get(query, "reportId").unwrap_or_default();
         if !requested.is_empty() {
             if let Some(report) = cached_report(&requested) {
-                return json_response(200, report_response(&report, 0, 100, ""));
+                return json_response(
+                    200,
+                    report_response(&report, 0, report::item_page_size(), ""),
+                );
             }
             return error_response(404, "This troubleshooting report has expired. Use Refresh report to generate a new snapshot.");
         }
         return match generate_report(true) {
-            Ok(report) => json_response(200, report_response(&report, 0, 100, "")),
+            Ok(report) => json_response(
+                200,
+                report_response(&report, 0, report::item_page_size(), ""),
+            ),
             Err(e) => error_response(500, &e),
         };
     }
@@ -588,17 +530,23 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
             .unwrap_or(0);
         let limit: usize = query_get(query, "limit")
             .and_then(|v| v.parse().ok())
-            .unwrap_or(100)
-            .clamp(1, 500);
+            .unwrap_or_else(report::item_page_size);
         let search = query_get(query, "search").unwrap_or_default();
-        return json_response(200, report_response(&report, start, limit, &search));
+        return json_response(200, report_items_response(&report, start, limit, &search));
     }
     if path == "/api/ReportIssueMarkdown" && method == "GET" {
         let report_id_value = query_get(query, "reportId").unwrap_or_default();
         let Some(report) = cached_report(&report_id_value) else {
             return error_response(404, "This troubleshooting report has expired. Use Refresh report to generate a new snapshot.");
         };
-        let markdown = plan_summary_markdown(&report.plan, report.catalog_time);
+        let markdown = report::full_markdown(
+            &report.plan,
+            &report.users,
+            &report.plugin_config,
+            &report.jellyfin_version,
+            env!("CARGO_PKG_VERSION"),
+            &report.groups,
+        );
         return response(200, "text/markdown; charset=utf-8", markdown.into_bytes());
     }
     if path == "/api/ReportIssueSource" && method == "GET" {
@@ -608,7 +556,14 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
         };
         return json_response(
             200,
-            json!({"IssueMarkdown": plan_summary_markdown(&report.plan, report.catalog_time)}),
+            json!({"ReportId": report.id, "IssueMarkdown": report::issue_source_markdown(
+                &report.plan,
+                &report.users,
+                &report.plugin_config,
+                &report.jellyfin_version,
+                env!("CARGO_PKG_VERSION"),
+                &report.groups,
+            )}),
         );
     }
     if path == "/api/LeavingSoon/Admin/Refresh" && method == "POST" {

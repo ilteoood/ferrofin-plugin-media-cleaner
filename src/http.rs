@@ -3,7 +3,7 @@ use crate::host;
 use crate::time;
 use crate::{HttpRequest, LogLevel};
 use serde_json::Value;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 type HttpResult = Result<(u16, Vec<(String, String)>, Vec<u8>), String>;
@@ -75,6 +75,7 @@ pub struct Catalog {
 pub struct Client<'a> {
     cfg: &'a Config,
     now: Cell<Option<i64>>,
+    version: RefCell<Option<String>>,
 }
 
 fn url_encode(s: &str) -> String {
@@ -121,6 +122,7 @@ impl<'a> Client<'a> {
         Self {
             cfg,
             now: Cell::new(None),
+            version: RefCell::new(None),
         }
     }
 
@@ -189,10 +191,33 @@ impl<'a> Client<'a> {
         if let Some(n) = self.now.get() {
             return Ok(n);
         }
-        self.json("GET", "/System/Info/Public", None)?;
+        let value = self.json("GET", "/System/Info/Public", None)?;
+        if let Some(version) = value.get("Version").and_then(Value::as_str) {
+            *self.version.borrow_mut() = Some(version.to_owned());
+        }
         self.now
             .get()
             .ok_or_else(|| "server did not return a Date header".to_owned())
+    }
+
+    pub fn server_version(&self) -> String {
+        if let Some(version) = self.version.borrow().clone() {
+            return version;
+        }
+        let found = self
+            .json("GET", "/System/Info/Public", None)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("Version")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+        if let Some(version) = found {
+            *self.version.borrow_mut() = Some(version.clone());
+            return version;
+        }
+        "Unknown".to_owned()
     }
 
     pub fn users(&self) -> Result<Vec<User>, String> {

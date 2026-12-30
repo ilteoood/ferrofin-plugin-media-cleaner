@@ -5,16 +5,29 @@ use std::collections::{HashMap, HashSet};
 
 pub const BASE_KINDS: [&str; 5] = ["Movie", "Episode", "Video", "Audio", "AudioBook"];
 
+type TriggerRejections = Vec<(String, usize, Vec<(String, String)>)>;
+
+#[derive(Clone, Debug, Default)]
+pub struct Evidence {
+    pub date_created: Option<i64>,
+    pub expiration_cutoff: Option<i64>,
+    pub evaluated_at: Option<i64>,
+    pub playback_start: Option<i64>,
+    pub playback: Vec<(String, Playback)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct AuditEntry {
     pub stage: String,
     pub outcome: String,
     pub rule_id: String,
     pub rule_name: String,
+    pub action: Option<String>,
     pub item_id: String,
     pub item_name: String,
     pub kind: String,
     pub reason: String,
+    pub evidence: Option<Evidence>,
 }
 
 #[derive(Clone, Debug)]
@@ -46,6 +59,7 @@ pub struct Decision {
     pub kind: String,
     pub name: String,
     pub path: String,
+    pub date_created: Option<i64>,
     pub status: String,
     pub expired_kind: String,
     pub matched_rules: Vec<(String, String)>,
@@ -55,9 +69,17 @@ pub struct Decision {
 }
 
 #[derive(Clone, Debug)]
+pub struct DeletionOperation {
+    pub item_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct Plan {
     pub decisions: Vec<Decision>,
     pub audit: Vec<AuditEntry>,
+    pub deletions: Vec<DeletionOperation>,
+    pub now: i64,
 }
 
 impl Plan {
@@ -79,6 +101,15 @@ fn outcome_rank(s: &str) -> u8 {
         "Skipped" => 5,
         "Matched" => 6,
         _ => 7,
+    }
+}
+
+fn delete_depth(kind: &str) -> usize {
+    match kind {
+        "Episode" => 0,
+        "Season" => 1,
+        "Series" => 2,
+        _ => 3,
     }
 }
 
@@ -193,6 +224,23 @@ fn favorite_allowed(catalog: &Catalog, rule: &Rule, item: &Item) -> bool {
     }
 }
 
+fn evidence_for(plan: &Plan, rule: &Rule, candidate: &Candidate) -> Evidence {
+    let cutoff = plan
+        .now
+        .saturating_sub((rule.trigger.days as i64).saturating_mul(DAY));
+    let playback_start = (rule.trigger.count_as_not_played_after >= 0).then(|| {
+        plan.now
+            .saturating_sub((rule.trigger.count_as_not_played_after as i64).saturating_mul(DAY))
+    });
+    Evidence {
+        date_created: candidate.date_created,
+        expiration_cutoff: Some(cutoff),
+        evaluated_at: Some(plan.now),
+        playback_start,
+        playback: candidate.playback.clone(),
+    }
+}
+
 fn audit(
     plan: &mut Plan,
     rule: &Rule,
@@ -201,15 +249,18 @@ fn audit(
     outcome: &str,
     reason: String,
 ) {
+    let evidence = evidence_for(plan, rule, candidate);
     plan.audit.push(AuditEntry {
         stage: stage.to_owned(),
         outcome: outcome.to_owned(),
         rule_id: rule.id.clone(),
         rule_name: rule.name.clone(),
+        action: Some(rule.actions.kind.clone()),
         item_id: candidate.item_id.clone(),
         item_name: candidate.name.clone(),
         kind: candidate.kind.clone(),
         reason,
+        evidence: Some(evidence),
     });
 }
 
@@ -221,7 +272,11 @@ fn collect_rule_matches(
 ) -> Vec<Candidate> {
     let trigger = &rule.trigger;
     if trigger.days < 0 {
-        audit_rule_skip(plan, rule, "rule trigger days is negative");
+        audit_rule_skip(
+            plan,
+            rule,
+            &format!("rule '{}' skipped because days is negative", rule.name),
+        );
         return vec![];
     }
     let users = filter_users(
@@ -230,48 +285,43 @@ fn collect_rule_matches(
         &rule.filters.users_mode,
     );
     if (trigger.kind == "Played" || trigger.kind == "NotPlayed") && users.is_empty() {
-        audit_rule_skip(plan, rule, "rule skipped because no users match");
+        audit_rule_skip(
+            plan,
+            rule,
+            &format!(
+                "rule '{}' skipped because no users matched its user filter",
+                rule.name
+            ),
+        );
         return vec![];
     }
-    let start_date = if trigger.count_as_not_played_after >= 0 {
-        Some(catalog.now - trigger.count_as_not_played_after as i64 * DAY)
-    } else {
-        None
-    };
-    let cutoff = catalog.now - trigger.days as i64 * DAY;
+    let start_date = (trigger.count_as_not_played_after >= 0).then(|| {
+        catalog
+            .now
+            .saturating_sub((trigger.count_as_not_played_after as i64).saturating_mul(DAY))
+    });
+    let cutoff = catalog
+        .now
+        .saturating_sub((trigger.days as i64).saturating_mul(DAY));
     let mut out = Vec::new();
+    let mut trigger_rejections: TriggerRejections = Vec::new();
     for kind in BASE_KINDS {
         if !media_kind_matches(&rule.filters, kind) {
             continue;
         }
         for item in catalog.items.values().filter(|i| i.kind == kind) {
-            if !favorite_allowed(catalog, rule, item)
-                || !location_allowed(&rule.filters, &item.path)
-                || !tag_allowed(&rule.filters, catalog, item)
-            {
-                continue;
-            }
             let playback: Vec<(String, Playback)> = users
                 .iter()
                 .filter_map(|uid| item.playback.get(uid).map(|p| (uid.clone(), p.clone())))
                 .collect();
             let candidate = match trigger.kind.as_str() {
                 "Played" => {
-                    let mut states: Vec<(String, Playback)> = playback
-                        .iter()
-                        .filter(|(_, p)| {
-                            (p.played || p.is_watching)
-                                && p.last_played
-                                    .is_some_and(|ts| start_date.is_none_or(|s| ts >= s))
-                        })
-                        .cloned()
-                        .collect();
-                    states.retain(|(_, p)| {
-                        cfg.allow_delete_if_played_before_added
-                            || item
-                                .date_created
-                                .is_none_or(|dc| p.last_played.is_some_and(|lp| lp >= dc))
-                    });
+                    let mut states = pickup_played_states(
+                        &playback,
+                        start_date,
+                        cfg.allow_delete_if_played_before_added,
+                        &item.date_created,
+                    );
                     states.sort_by_key(|a| std::cmp::Reverse(a.1.last_played));
                     if states.is_empty() {
                         continue;
@@ -295,28 +345,34 @@ fn collect_rule_matches(
                             .any(|(_, p)| p.played && p.last_played.is_some_and(|ts| ts <= cutoff)),
                     };
                     if !expired {
+                        let reason = match trigger.played_keep_kind.as_str() {
+                            "AnyUserRolling" => format!("did not have a most-recent played status at least {} day(s) old, or had active playback", trigger.days),
+                            "AllUsers" => format!("did not have played status at least {} day(s) old for every selected user", trigger.days),
+                            _ => format!("did not have played status at least {} day(s) old for any selected user", trigger.days),
+                        };
+                        record_rule_rejection(
+                            &mut trigger_rejections,
+                            reason,
+                            &item.id,
+                            &item.full_name(),
+                        );
                         continue;
                     }
-                    let mut c = Candidate::from_item(item, states);
-                    c.name = item.full_name();
-                    c
+                    Candidate::from_item(item, states)
                 }
                 "NotPlayed" => {
-                    let played_before_added = playback.iter().any(|(_, p)| {
+                    let played_before_added = playback.iter().find(|(_, p)| {
                         p.played
                             && p.last_played
                                 .is_some_and(|ts| item.date_created.is_some_and(|dc| ts < dc))
                             && p.last_played
                                 .is_some_and(|ts| start_date.is_none_or(|s| ts >= s))
                     });
-                    if played_before_added && !cfg.allow_delete_if_played_before_added {
-                        audit_rule_item_skip(
-                            plan,
-                            rule,
-                            item,
-                            "item was played before it was added",
-                        );
-                        continue;
+                    if let Some((user_id, state)) = played_before_added {
+                        if !cfg.allow_delete_if_played_before_added {
+                            audit_single_playback_skip(plan, rule, item, user_id, state, "blocked not-played match because Last Played is before Date Added; this usually happens after a file upgrade or re-import");
+                            continue;
+                        }
                     }
                     let has_watch_after_add = playback.iter().any(|(_, p)| {
                         p.is_watching
@@ -334,6 +390,11 @@ fn collect_rule_matches(
                         .filter(|(_, p)| {
                             !p.played
                                 || start_date.is_some_and(|s| p.last_played.is_none_or(|ts| ts < s))
+                                || (cfg.allow_delete_if_played_before_added
+                                    && p.last_played.is_some_and(|ts| {
+                                        item.date_created.is_some_and(|dc| ts < dc)
+                                            && start_date.is_none_or(|s| ts >= s)
+                                    }))
                         })
                         .count();
                     if count < users.len() {
@@ -357,22 +418,147 @@ fn collect_rule_matches(
                 }
                 _ => continue,
             };
+            audit(
+                plan,
+                rule,
+                &candidate,
+                "Trigger",
+                "Matched",
+                format!("matched {} rule '{}'", trigger.kind, rule.name),
+            );
+            if !favorite_allowed(catalog, rule, item) {
+                audit(
+                    plan,
+                    rule,
+                    &candidate,
+                    "FavoriteFilter",
+                    "Rejected",
+                    format!(
+                        "rejected by favorite filter '{}'",
+                        rule.filters.favorite_filter
+                    ),
+                );
+                continue;
+            }
+            if !location_allowed(&rule.filters, &item.path) {
+                audit(
+                    plan,
+                    rule,
+                    &candidate,
+                    "LocationFilter",
+                    "Rejected",
+                    format!(
+                        "rejected by location filter '{}'",
+                        rule.filters.locations_mode
+                    ),
+                );
+                continue;
+            }
+            if !tag_allowed(&rule.filters, catalog, item) {
+                audit(
+                    plan,
+                    rule,
+                    &candidate,
+                    "TagFilter",
+                    "Rejected",
+                    format!("rejected by tag filter '{}'", rule.filters.tag_filter_mode),
+                );
+                continue;
+            }
             out.push(candidate);
         }
+    }
+    for (reason, count, samples) in trigger_rejections {
+        let item_label = if count == 1 { "item" } else { "items" };
+        let examples = samples
+            .iter()
+            .map(|(name, id)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        plan.audit.push(AuditEntry {
+            stage: "Trigger".to_owned(),
+            outcome: "Rejected".to_owned(),
+            rule_id: rule.id.clone(),
+            rule_name: rule.name.clone(),
+            action: Some(rule.actions.kind.clone()),
+            item_id: String::new(),
+            item_name: String::new(),
+            kind: String::new(),
+            reason: format!("{count} {item_label} {reason}. Examples: {examples}"),
+            evidence: None,
+        });
     }
     out
 }
 
-fn audit_rule_item_skip(plan: &mut Plan, rule: &Rule, item: &Item, reason: &str) {
+fn pickup_played_states(
+    playback: &[(String, Playback)],
+    start_date: Option<i64>,
+    allow_played_before_added: bool,
+    date_created: &Option<i64>,
+) -> Vec<(String, Playback)> {
+    playback
+        .iter()
+        .filter(|(_, state)| {
+            (state.played || state.is_watching)
+                && state
+                    .last_played
+                    .is_some_and(|ts| start_date.is_none_or(|s| ts >= s))
+                && (allow_played_before_added
+                    || !date_created.is_some_and(|dc| state.last_played.is_some_and(|lp| lp < dc)))
+        })
+        .cloned()
+        .collect()
+}
+
+fn record_rule_rejection(
+    rejections: &mut TriggerRejections,
+    reason: String,
+    item_id: &str,
+    item_name: &str,
+) {
+    if let Some(entry) = rejections.iter_mut().find(|(r, _, _)| *r == reason) {
+        entry.1 += 1;
+        if entry.2.len() < 3 {
+            entry.2.push((item_name.to_owned(), item_id.to_owned()));
+        }
+    } else {
+        rejections.push((reason, 1, vec![(item_name.to_owned(), item_id.to_owned())]));
+    }
+}
+
+fn audit_single_playback_skip(
+    plan: &mut Plan,
+    rule: &Rule,
+    item: &Item,
+    user_id: &str,
+    playback: &Playback,
+    reason: &str,
+) {
+    let cutoff = plan
+        .now
+        .saturating_sub((rule.trigger.days as i64).saturating_mul(DAY));
+    let playback_start = (rule.trigger.count_as_not_played_after >= 0).then(|| {
+        plan.now
+            .saturating_sub((rule.trigger.count_as_not_played_after as i64).saturating_mul(DAY))
+    });
     plan.audit.push(AuditEntry {
-        stage: "RuleEligibility".to_owned(),
-        outcome: "Blocked".to_owned(),
+        stage: "Trigger".to_owned(),
+        outcome: "Skipped".to_owned(),
         rule_id: rule.id.clone(),
         rule_name: rule.name.clone(),
+        action: Some(rule.actions.kind.clone()),
         item_id: item.id.clone(),
         item_name: item.full_name(),
         kind: item.kind.clone(),
         reason: reason.to_owned(),
+        evidence: Some(Evidence {
+            date_created: item.date_created,
+            expiration_cutoff: Some(cutoff),
+            evaluated_at: Some(plan.now),
+            playback_start,
+            playback: vec![(user_id.to_owned(), playback.clone())],
+        }),
     });
 }
 
@@ -382,10 +568,12 @@ fn audit_rule_skip(plan: &mut Plan, rule: &Rule, reason: &str) {
         outcome: "Skipped".to_owned(),
         rule_id: rule.id.clone(),
         rule_name: rule.name.clone(),
+        action: Some(rule.actions.kind.clone()),
         item_id: String::new(),
         item_name: String::new(),
         kind: String::new(),
         reason: reason.to_owned(),
+        evidence: None,
     });
 }
 
@@ -798,35 +986,57 @@ fn first_series(catalog: &Catalog, c: &Candidate) -> Option<String> {
         .and_then(|i| i.series_id.clone())
 }
 
-fn protection_hit(catalog: &Catalog, id: &str, protected: &HashSet<String>) -> bool {
-    if protected.contains(id) {
-        return true;
+fn build_protection_audits(
+    catalog: &Catalog,
+    watch_protected: &HashSet<String>,
+    external_protected: &HashSet<String>,
+    plan: &mut Plan,
+) {
+    for item in catalog.items.values() {
+        if watch_protected.contains(&item.id) {
+            plan.audit.push(AuditEntry {
+                stage: "Protection".to_owned(),
+                outcome: "Protected".to_owned(),
+                rule_id: String::new(),
+                rule_name: String::new(),
+                action: None,
+                item_id: item.id.clone(),
+                item_name: item.full_name(),
+                kind: item.kind.clone(),
+                reason: "protected because the item is currently being watched".to_owned(),
+                evidence: None,
+            });
+        }
+        if external_protected.contains(&item.id) {
+            plan.audit.push(AuditEntry {
+                stage: "ExternalProtection".to_owned(),
+                outcome: "Protected".to_owned(),
+                rule_id: String::new(),
+                rule_name: String::new(),
+                action: None,
+                item_id: item.id.clone(),
+                item_name: item.full_name(),
+                kind: item.kind.clone(),
+                reason: "protected because the item is protected by Leaving Soon".to_owned(),
+                evidence: None,
+            });
+        }
     }
-    catalog
-        .items
-        .get(id)
-        .is_some_and(|item| item.episode_ids.iter().any(|eid| protected.contains(eid)))
 }
 
-fn has_planned_ancestor(catalog: &Catalog, id: &str, planned: &HashSet<String>) -> bool {
-    let Some(mut current) = catalog.items.get(id) else {
-        return false;
-    };
-    loop {
-        let parent = current
-            .season_id
-            .clone()
-            .or_else(|| current.series_id.clone());
-        let Some(pid) = parent else {
-            return false;
-        };
-        if planned.contains(&pid) {
-            return true;
-        }
-        let Some(next) = catalog.items.get(&pid) else {
-            return false;
-        };
-        current = next;
+fn decision_evidence(plan: &Plan, rule: &Rule, d: &Decision) -> Evidence {
+    let cutoff = plan
+        .now
+        .saturating_sub((rule.trigger.days as i64).saturating_mul(DAY));
+    Evidence {
+        date_created: d.date_created,
+        expiration_cutoff: Some(cutoff),
+        evaluated_at: Some(plan.now),
+        playback_start: (rule.trigger.count_as_not_played_after >= 0).then(|| {
+            plan.now
+                .saturating_sub((rule.trigger.count_as_not_played_after as i64).saturating_mul(DAY))
+        }),
+        playback: d.playback.clone(),
     }
 }
 
@@ -834,6 +1044,8 @@ pub fn build_plan(catalog: &Catalog, cfg: &Config, external_protected: &HashSet<
     let mut plan = Plan {
         decisions: vec![],
         audit: vec![],
+        deletions: vec![],
+        now: catalog.now,
     };
     let enabled: Vec<&Rule> = cfg
         .rules
@@ -846,7 +1058,9 @@ pub fn build_plan(catalog: &Catalog, cfg: &Config, external_protected: &HashSet<
             watch_protected.insert(item.id.clone());
         }
     }
+    build_protection_audits(catalog, &watch_protected, external_protected, &mut plan);
     let mut rule_protected: HashSet<String> = HashSet::new();
+    let mut protected_by: HashMap<String, Vec<(String, String)>> = HashMap::new();
     let mut delete_candidates: Vec<(Rule, Candidate)> = Vec::new();
     for rule in enabled {
         let matches = collect_rule_matches(catalog, rule, cfg, &mut plan);
@@ -854,25 +1068,21 @@ pub fn build_plan(catalog: &Catalog, cfg: &Config, external_protected: &HashSet<
         if rule.actions.kind == "Protect" {
             for c in matches {
                 rule_protected.insert(c.item_id.clone());
+                let rules = protected_by.entry(c.item_id.clone()).or_default();
+                if !rules.iter().any(|(id, _)| *id == rule.id) {
+                    rules.push((rule.id.clone(), rule.name.clone()));
+                }
                 audit(
                     &mut plan,
                     rule,
                     &c,
-                    "RuleMatch",
-                    "Matched",
-                    "protected by rule".to_owned(),
+                    "Protection",
+                    "Protected",
+                    format!("protected by rule '{}'", rule.name),
                 );
             }
         } else {
             for c in matches {
-                audit(
-                    &mut plan,
-                    rule,
-                    &c,
-                    "RuleMatch",
-                    "Matched",
-                    format!("matched rule '{}'", rule.name),
-                );
                 delete_candidates.push((rule.clone(), c));
             }
         }
@@ -896,6 +1106,7 @@ pub fn build_plan(catalog: &Catalog, cfg: &Config, external_protected: &HashSet<
                 kind: c.kind.clone(),
                 name: c.name.clone(),
                 path: c.path.clone(),
+                date_created: c.date_created,
                 status: "Planned".to_owned(),
                 expired_kind: rule.trigger.kind.clone(),
                 matched_rules: vec![],
@@ -927,21 +1138,73 @@ pub fn build_plan(catalog: &Catalog, cfg: &Config, external_protected: &HashSet<
         }
     }
     let mut decisions: Vec<Decision> = grouped.into_values().collect();
+    let rule_by_id: HashMap<String, Rule> = cfg
+        .rules
+        .iter()
+        .map(|r| (r.id.to_lowercase(), r.clone()))
+        .collect();
+    let mut suppression_audits: Vec<AuditEntry> = Vec::new();
     for d in &mut decisions {
-        let effective_watch = protection_hit(catalog, &d.item_id, &watch_protected);
-        let effective_external = protection_hit(catalog, &d.item_id, external_protected);
-        let effective_rule = protection_hit(catalog, &d.item_id, &rule_protected);
+        let effective_watch = watch_protected.contains(&d.item_id);
+        let effective_external = external_protected.contains(&d.item_id);
+        let effective_rule = rule_protected.contains(&d.item_id);
         let suppressed = effective_watch || effective_external || effective_rule;
         if suppressed {
             d.status = "Suppressed".to_owned();
-            let reason = if effective_watch {
-                "suppressed because the item is being watched"
-            } else if effective_external {
-                "suppressed because the item is protected by Leaving Soon"
+            let mut reasons = Vec::new();
+            if effective_watch {
+                reasons.push("item is currently being watched".to_owned());
+            }
+            if effective_external {
+                reasons.push("it is protected by Leaving Soon".to_owned());
+            }
+            if effective_rule {
+                if let Some(rules) = protected_by.get(&d.item_id) {
+                    for (_, name) in rules {
+                        reasons.push(format!("matched protection rule '{name}'"));
+                    }
+                }
+            }
+            let reason = format!("delete suppressed because {}", reasons.join("; "));
+            d.reasons.push(reason.clone());
+            if effective_rule {
+                if let Some(rules) = protected_by.get(&d.item_id) {
+                    for (rule_id, rule_name) in rules {
+                        let rule = rule_by_id.get(&rule_id.to_lowercase());
+                        suppression_audits.push(AuditEntry {
+                            stage: "Protection".to_owned(),
+                            outcome: "Suppressed".to_owned(),
+                            rule_id: rule_id.clone(),
+                            rule_name: rule_name.clone(),
+                            action: Some("Protect".to_owned()),
+                            item_id: d.item_id.clone(),
+                            item_name: d.name.clone(),
+                            kind: d.kind.clone(),
+                            reason: reason.clone(),
+                            evidence: rule.map(|r| decision_evidence(&plan, r, d)),
+                        });
+                    }
+                }
             } else {
-                "suppressed because a protection rule matched"
-            };
-            d.reasons.push(reason.to_owned());
+                for (rule_id, rule_name) in &d.matched_rules {
+                    let rule = rule_by_id.get(&rule_id.to_lowercase());
+                    suppression_audits.push(AuditEntry {
+                        stage: "Protection".to_owned(),
+                        outcome: "Suppressed".to_owned(),
+                        rule_id: rule_id.clone(),
+                        rule_name: rule_name.clone(),
+                        action: Some(
+                            rule.map(|r| r.actions.kind.clone())
+                                .unwrap_or_else(|| "Delete".to_owned()),
+                        ),
+                        item_id: d.item_id.clone(),
+                        item_name: d.name.clone(),
+                        kind: d.kind.clone(),
+                        reason: reason.clone(),
+                        evidence: rule.map(|r| decision_evidence(&plan, r, d)),
+                    });
+                }
+            }
         } else {
             let mut names: Vec<String> = d.matched_rules.iter().map(|(_, n)| n.clone()).collect();
             names.sort();
@@ -951,65 +1214,385 @@ pub fn build_plan(catalog: &Catalog, cfg: &Config, external_protected: &HashSet<
             ));
         }
     }
-    let mut planned_all: HashSet<String> = decisions
-        .iter()
-        .filter(|d| d.status == "Planned")
-        .map(|d| d.item_id.clone())
-        .collect();
-    let nested: Vec<String> = decisions
-        .iter()
-        .filter(|d| {
-            d.status == "Planned" && has_planned_ancestor(catalog, &d.item_id, &planned_all)
-        })
-        .map(|d| d.item_id.clone())
-        .collect();
-    planned_all.clear();
-    for d in &mut decisions {
-        if nested.contains(&d.item_id) {
-            d.status = "Skipped".to_owned();
-            d.reasons
-                .push("skipped because a parent item is also planned for deletion".to_owned());
-        }
-    }
+    plan.audit.extend(suppression_audits);
     decisions.sort_by(|a, b| {
         outcome_rank(&a.status)
             .cmp(&outcome_rank(&b.status))
+            .then_with(|| delete_depth(&a.kind).cmp(&delete_depth(&b.kind)))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
+    let protected_ids: HashSet<String> = watch_protected
+        .iter()
+        .chain(external_protected.iter())
+        .chain(rule_protected.iter())
+        .cloned()
+        .collect();
+    let mut cascade_state = CascadeState::create(catalog);
+    let mut deleted: HashSet<String> = HashSet::new();
+    let mut deletions = Vec::new();
+    for decision in &mut decisions {
+        if decision.status != "Planned" {
+            continue;
+        }
+        let item = catalog
+            .items
+            .get(&decision.item_id)
+            .cloned()
+            .unwrap_or_else(|| Item {
+                id: decision.item_id.clone(),
+                kind: decision.kind.clone(),
+                name: decision.name.clone(),
+                path: decision.path.clone(),
+                date_created: decision.date_created,
+                ..Default::default()
+            });
+        let planned = cascade_item(
+            catalog,
+            &item,
+            &protected_ids,
+            &mut deleted,
+            &mut plan.audit,
+            &mut cascade_state,
+            &mut deletions,
+        );
+        if !planned {
+            decision.status = "Suppressed".to_owned();
+            decision
+                .reasons
+                .push("deletion blocked by deletion cascade".to_owned());
+        }
+    }
     plan.decisions = decisions;
-    for d in &plan.decisions {
-        let outcome = if d.status == "Planned" {
-            "Planned"
-        } else {
-            &d.status
+    plan.deletions = deletions;
+    plan
+}
+
+struct CascadeState {
+    remaining_episodes: HashMap<String, usize>,
+    parents_with_episodes: HashSet<String>,
+    parents_by_episode: HashMap<String, Vec<String>>,
+}
+
+impl CascadeState {
+    fn create(catalog: &Catalog) -> Self {
+        let mut state = Self {
+            remaining_episodes: HashMap::new(),
+            parents_with_episodes: HashSet::new(),
+            parents_by_episode: HashMap::new(),
         };
-        plan.audit.push(AuditEntry {
-            stage: "CleanupDecision".to_owned(),
-            outcome: outcome.to_owned(),
-            rule_id: d
-                .matched_rules
-                .first()
-                .map(|(id, _)| id.clone())
-                .unwrap_or_default(),
-            rule_name: d
-                .matched_rules
-                .iter()
-                .map(|(_, n)| n.clone())
-                .collect::<Vec<_>>()
-                .join(", "),
-            item_id: d.item_id.clone(),
-            item_name: d.name.clone(),
-            kind: d.kind.clone(),
-            reason: d.reasons.join("; "),
+        for item in catalog.items.values() {
+            if item.kind != "Season" && item.kind != "Series" {
+                continue;
+            }
+            let unique: HashSet<String> = episode_ids_for_parent(catalog, item)
+                .into_iter()
+                .map(|episode_id| episode_id.to_lowercase())
+                .collect();
+            if unique.is_empty() {
+                continue;
+            }
+            let id = item.id.to_lowercase();
+            state.parents_with_episodes.insert(id.clone());
+            state.remaining_episodes.insert(id.clone(), unique.len());
+            for episode_id in unique {
+                state
+                    .parents_by_episode
+                    .entry(episode_id)
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+        state
+    }
+
+    fn has_episodes(&self, parent_id: &str) -> bool {
+        self.parents_with_episodes
+            .contains(&parent_id.to_lowercase())
+    }
+
+    fn remaining_episodes(&self, parent_id: &str) -> usize {
+        self.remaining_episodes
+            .get(&parent_id.to_lowercase())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn mark_episode_deleted(&mut self, episode_id: &str) {
+        let Some(parents) = self.parents_by_episode.get(&episode_id.to_lowercase()) else {
+            return;
+        };
+        for parent in parents {
+            if let Some(remaining) = self.remaining_episodes.get_mut(parent) {
+                *remaining = remaining.saturating_sub(1);
+            }
+        }
+    }
+}
+
+fn push_cascade_blocked(audit: &mut Vec<AuditEntry>, item: &Item, reason: String) {
+    audit.push(AuditEntry {
+        stage: "DeletionCascade".to_owned(),
+        outcome: "Blocked".to_owned(),
+        rule_id: String::new(),
+        rule_name: String::new(),
+        action: Some("Delete".to_owned()),
+        item_id: item.id.clone(),
+        item_name: item.full_name(),
+        kind: item.kind.clone(),
+        reason,
+        evidence: None,
+    });
+}
+
+fn add_cascade_deletion(
+    item: &Item,
+    protected_ids: &HashSet<String>,
+    deleted: &mut HashSet<String>,
+    audit: &mut Vec<AuditEntry>,
+    cascade_state: &mut CascadeState,
+    operations: &mut Vec<DeletionOperation>,
+) -> bool {
+    if protected_ids.contains(&item.id) {
+        push_cascade_blocked(
+            audit,
+            item,
+            "delete blocked because item is protected".to_owned(),
+        );
+        return false;
+    }
+    if deleted.insert(item.id.to_lowercase()) {
+        if item.kind == "Episode" {
+            cascade_state.mark_episode_deleted(&item.id);
+        }
+        audit.push(AuditEntry {
+            stage: "DeletionCascade".to_owned(),
+            outcome: "Planned".to_owned(),
+            rule_id: String::new(),
+            rule_name: String::new(),
+            action: Some("Delete".to_owned()),
+            item_id: item.id.clone(),
+            item_name: item.full_name(),
+            kind: item.kind.clone(),
+            reason: format!("planned deletion for {} '{}'", item.kind, item.full_name()),
+            evidence: None,
+        });
+        operations.push(DeletionOperation {
+            item_id: item.id.clone(),
+            name: item.full_name(),
         });
     }
-    plan
+    true
+}
+
+fn episode_ids_for_parent(catalog: &Catalog, item: &Item) -> Vec<String> {
+    let mut ids: Vec<String> = item.episode_ids.clone();
+    match item.kind.as_str() {
+        "Season" => {
+            for child in catalog.items.values() {
+                if child.kind == "Episode"
+                    && child.season_id.as_deref() == Some(item.id.as_str())
+                    && !ids.contains(&child.id)
+                {
+                    ids.push(child.id.clone());
+                }
+            }
+        }
+        "Series" => {
+            let mut season_ids: HashSet<&str> = HashSet::new();
+            for child in catalog.items.values() {
+                if child.kind == "Season" && child.series_id.as_deref() == Some(item.id.as_str()) {
+                    season_ids.insert(child.id.as_str());
+                    for episode_id in &child.episode_ids {
+                        if !ids.contains(episode_id) {
+                            ids.push(episode_id.clone());
+                        }
+                    }
+                }
+            }
+            for child in catalog.items.values() {
+                if child.kind == "Episode"
+                    && (child.series_id.as_deref() == Some(item.id.as_str())
+                        || child
+                            .season_id
+                            .as_deref()
+                            .is_some_and(|season_id| season_ids.contains(season_id)))
+                    && !ids.contains(&child.id)
+                {
+                    ids.push(child.id.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    ids
+}
+
+fn descendant_ids(catalog: &Catalog, item: &Item) -> Vec<String> {
+    if item.kind == "Series" {
+        let mut ids: Vec<String> = Vec::new();
+        for child in catalog.items.values() {
+            if child.kind == "Season" && child.series_id.as_deref() == Some(item.id.as_str()) {
+                ids.push(child.id.clone());
+            }
+        }
+        ids.extend(episode_ids_for_parent(catalog, item));
+        return ids;
+    }
+    if item.kind == "Season" {
+        return episode_ids_for_parent(catalog, item);
+    }
+    vec![]
+}
+
+fn protected_descendant(
+    catalog: &Catalog,
+    item: &Item,
+    protected_ids: &HashSet<String>,
+) -> Option<String> {
+    descendant_ids(catalog, item)
+        .into_iter()
+        .find(|id| protected_ids.contains(id))
+        .map(|id| {
+            catalog
+                .items
+                .get(&id)
+                .map(|child| child.name.clone())
+                .unwrap_or(id)
+        })
+}
+
+fn cascade_item(
+    catalog: &Catalog,
+    item: &Item,
+    protected_ids: &HashSet<String>,
+    deleted: &mut HashSet<String>,
+    audit: &mut Vec<AuditEntry>,
+    cascade_state: &mut CascadeState,
+    operations: &mut Vec<DeletionOperation>,
+) -> bool {
+    let catalog_item = catalog.items.get(&item.id);
+    if item.kind == "Series" {
+        let series_item = catalog_item.unwrap_or(item);
+        if let Some(child) = protected_descendant(catalog, series_item, protected_ids) {
+            push_cascade_blocked(
+                audit,
+                item,
+                format!("delete blocked because series contains protected item '{child}'"),
+            );
+            return false;
+        }
+    }
+    if item.kind == "Season" {
+        let season_item = catalog_item.unwrap_or(item);
+        if let Some(child) = protected_descendant(catalog, season_item, protected_ids) {
+            push_cascade_blocked(
+                audit,
+                item,
+                format!("delete blocked because season contains protected item '{child}'"),
+            );
+            return false;
+        }
+        for episode_id in episode_ids_for_parent(catalog, season_item) {
+            if let Some(episode) = catalog.items.get(&episode_id) {
+                add_cascade_deletion(
+                    episode,
+                    protected_ids,
+                    deleted,
+                    audit,
+                    cascade_state,
+                    operations,
+                );
+            }
+        }
+    }
+    let own_planned = add_cascade_deletion(
+        item,
+        protected_ids,
+        deleted,
+        audit,
+        cascade_state,
+        operations,
+    );
+    if !own_planned {
+        return false;
+    }
+    if item.kind == "Episode" {
+        let season_id = catalog_item
+            .and_then(|ci| ci.season_id.clone())
+            .or_else(|| item.season_id.clone());
+        if let Some(season_id) = season_id {
+            if let Some(season) = catalog.items.get(&season_id) {
+                if cascade_state.has_episodes(&season.id)
+                    && cascade_state.remaining_episodes(&season.id) == 0
+                {
+                    if let Some(child) = protected_descendant(catalog, season, protected_ids) {
+                        push_cascade_blocked(
+                            audit,
+                            season,
+                            format!(
+                                "delete blocked because season contains protected item '{child}'"
+                            ),
+                        );
+                    } else {
+                        add_cascade_deletion(
+                            season,
+                            protected_ids,
+                            deleted,
+                            audit,
+                            cascade_state,
+                            operations,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let series_id = if item.kind == "Series" {
+        Some(item.id.clone())
+    } else {
+        catalog_item
+            .and_then(|ci| ci.series_id.clone())
+            .or_else(|| item.series_id.clone())
+    };
+    if let Some(series_id) = series_id {
+        if let Some(series) = catalog.items.get(&series_id) {
+            if cascade_state.has_episodes(&series.id)
+                && cascade_state.remaining_episodes(&series.id) == 0
+            {
+                // shortcut: the host exposes no filesystem, so the upstream extra-file probe cannot run here
+                if let Some(child) = protected_descendant(catalog, series, protected_ids) {
+                    push_cascade_blocked(
+                        audit,
+                        series,
+                        format!("delete blocked because series contains protected item '{child}'"),
+                    );
+                } else {
+                    add_cascade_deletion(
+                        series,
+                        protected_ids,
+                        deleted,
+                        audit,
+                        cascade_state,
+                        operations,
+                    );
+                }
+            }
+        }
+    }
+    true
 }
 
 pub fn apply_plan(client: &crate::http::Client, plan: &Plan) -> (usize, usize, Vec<String>) {
     let mut deleted = 0usize;
     let mut errors = Vec::new();
     for decision in plan.planned() {
+        if !plan
+            .deletions
+            .iter()
+            .any(|operation| operation.item_id.eq_ignore_ascii_case(&decision.item_id))
+        {
+            continue;
+        }
         for user_id in &decision.mark_unplayed {
             if let Err(e) = client.mark_unplayed(user_id, &decision.item_id) {
                 errors.push(format!(
@@ -1018,10 +1601,12 @@ pub fn apply_plan(client: &crate::http::Client, plan: &Plan) -> (usize, usize, V
                 ));
             }
         }
-        if let Err(e) = client.delete_item(&decision.item_id) {
+    }
+    for operation in &plan.deletions {
+        if let Err(e) = client.delete_item(&operation.item_id) {
             errors.push(format!(
                 "delete '{}' ({}): {e}",
-                decision.name, decision.item_id
+                operation.name, operation.item_id
             ));
             continue;
         }
@@ -1045,32 +1630,212 @@ mod tests {
         assert!(location_allowed(&filters, "/media/movies"));
         assert!(!location_allowed(&filters, "/media/movies-old/a.mkv"));
     }
+}
 
-    #[test]
-    fn series_protection_covers_episode_protection() {
-        let mut catalog = Catalog {
+#[cfg(test)]
+mod cascade_tests {
+    use super::*;
+
+    fn cascade_catalog(episodes: &[(&str, Option<&str>)]) -> Catalog {
+        let mut items = HashMap::new();
+        let episode_ids: Vec<String> = episodes.iter().map(|(id, _)| (*id).to_owned()).collect();
+        for (id, _) in episodes {
+            items.insert(
+                (*id).to_owned(),
+                Item {
+                    id: (*id).to_owned(),
+                    kind: "Episode".to_owned(),
+                    name: (*id).to_owned(),
+                    series_id: Some("series".to_owned()),
+                    season_id: Some("season".to_owned()),
+                    series_name: "Series".to_owned(),
+                    ..Default::default()
+                },
+            );
+        }
+        items.insert(
+            "season".to_owned(),
+            Item {
+                id: "season".to_owned(),
+                kind: "Season".to_owned(),
+                name: "Season 1".to_owned(),
+                series_id: Some("series".to_owned()),
+                series_name: "Series".to_owned(),
+                episode_ids: episode_ids.clone(),
+                ..Default::default()
+            },
+        );
+        items.insert(
+            "series".to_owned(),
+            Item {
+                id: "series".to_owned(),
+                kind: "Series".to_owned(),
+                name: "Series".to_owned(),
+                episode_ids,
+                ..Default::default()
+            },
+        );
+        Catalog {
             users: vec![],
-            items: HashMap::new(),
+            items,
             now: 0,
             series_cache: HashMap::new(),
-        };
-        let episode = crate::http::Item {
-            id: "ep".to_owned(),
-            kind: "Episode".to_owned(),
-            series_id: Some("series".to_owned()),
-            ..Default::default()
-        };
-        let series = crate::http::Item {
-            id: "series".to_owned(),
-            kind: "Series".to_owned(),
-            episode_ids: vec!["ep".to_owned()],
-            ..Default::default()
-        };
-        catalog.items.insert(episode.id.clone(), episode);
-        catalog.items.insert(series.id.clone(), series);
-        let protected: HashSet<String> = ["ep".to_owned()].into_iter().collect();
-        assert!(protection_hit(&catalog, "series", &protected));
-        assert!(protection_hit(&catalog, "ep", &protected));
-        assert!(!protection_hit(&catalog, "other", &protected));
+        }
+    }
+
+    #[test]
+    fn deleting_every_episode_cascades_to_season_and_series() {
+        let catalog = cascade_catalog(&[("e1", None), ("e2", None)]);
+        let protected = HashSet::new();
+        let mut deleted = HashSet::new();
+        let mut audit = Vec::new();
+        let mut state = CascadeState::create(&catalog);
+        let mut operations = Vec::new();
+        for id in ["e1", "e2"] {
+            cascade_item(
+                &catalog,
+                &catalog.items[id],
+                &protected,
+                &mut deleted,
+                &mut audit,
+                &mut state,
+                &mut operations,
+            );
+        }
+        let ids: Vec<&str> = operations.iter().map(|o| o.item_id.as_str()).collect();
+        assert_eq!(ids, vec!["e1", "e2", "season", "series"]);
+        let planned: Vec<&AuditEntry> = audit
+            .iter()
+            .filter(|e| e.stage == "DeletionCascade" && e.outcome == "Planned")
+            .collect();
+        assert_eq!(planned.len(), 4);
+        assert!(audit.iter().all(|e| e.outcome == "Planned"));
+    }
+
+    #[test]
+    fn protected_child_blocks_parent_cascade() {
+        let catalog = cascade_catalog(&[("e1", None), ("e2", None)]);
+        let protected: HashSet<String> = ["e2".to_owned()].into_iter().collect();
+        let mut deleted = HashSet::new();
+        let mut audit = Vec::new();
+        let mut state = CascadeState::create(&catalog);
+        let mut operations = Vec::new();
+        for id in ["e1", "e2"] {
+            cascade_item(
+                &catalog,
+                &catalog.items[id],
+                &protected,
+                &mut deleted,
+                &mut audit,
+                &mut state,
+                &mut operations,
+            );
+        }
+        let ids: Vec<&str> = operations.iter().map(|o| o.item_id.as_str()).collect();
+        assert_eq!(ids, vec!["e1"]);
+        assert!(audit
+            .iter()
+            .any(|e| e.outcome == "Blocked" && e.item_id == "e2"));
+        assert!(!operations
+            .iter()
+            .any(|o| o.item_id == "season" || o.item_id == "series"));
+    }
+
+    #[test]
+    fn season_decision_expands_episodes_before_season() {
+        let catalog = cascade_catalog(&[("e1", None), ("e2", None)]);
+        let protected = HashSet::new();
+        let mut deleted = HashSet::new();
+        let mut audit = Vec::new();
+        let mut state = CascadeState::create(&catalog);
+        let mut operations = Vec::new();
+        cascade_item(
+            &catalog,
+            &catalog.items["season"],
+            &protected,
+            &mut deleted,
+            &mut audit,
+            &mut state,
+            &mut operations,
+        );
+        let ids: Vec<&str> = operations.iter().map(|o| o.item_id.as_str()).collect();
+        assert_eq!(ids, vec!["e1", "e2", "season", "series"]);
+    }
+
+    #[test]
+    fn planned_cascade_is_blocked_when_descendant_is_protected() {
+        let catalog = cascade_catalog(&[("e1", None), ("e2", None)]);
+        let protected: HashSet<String> = ["e2".to_owned()].into_iter().collect();
+        let mut deleted = HashSet::new();
+        let mut audit = Vec::new();
+        let mut state = CascadeState::create(&catalog);
+        let mut operations = Vec::new();
+        let planned = cascade_item(
+            &catalog,
+            &catalog.items["season"],
+            &protected,
+            &mut deleted,
+            &mut audit,
+            &mut state,
+            &mut operations,
+        );
+        assert!(!planned);
+        assert!(operations.is_empty());
+        assert!(audit
+            .iter()
+            .any(|e| e.outcome == "Blocked" && e.item_id == "season"));
+    }
+
+    #[test]
+    fn protection_check_uses_catalog_links_when_episode_ids_are_missing() {
+        let mut catalog = cascade_catalog(&[("e1", None), ("e2", None)]);
+        catalog.items.get_mut("season").unwrap().episode_ids.clear();
+        catalog.items.get_mut("series").unwrap().episode_ids.clear();
+        let protected: HashSet<String> = ["e2".to_owned()].into_iter().collect();
+        let mut deleted = HashSet::new();
+        let mut audit = Vec::new();
+        let mut state = CascadeState::create(&catalog);
+        let mut operations = Vec::new();
+        let planned = cascade_item(
+            &catalog,
+            &catalog.items["season"],
+            &protected,
+            &mut deleted,
+            &mut audit,
+            &mut state,
+            &mut operations,
+        );
+        assert!(!planned);
+        assert!(operations.is_empty());
+        assert_eq!(state.remaining_episodes("season"), 2);
+    }
+
+    #[test]
+    fn existing_plan_does_not_duplicate_cascade_operations() {
+        let catalog = cascade_catalog(&[("e1", None), ("e2", None)]);
+        let protected = HashSet::new();
+        let mut deleted = HashSet::new();
+        let mut audit = Vec::new();
+        let mut state = CascadeState::create(&catalog);
+        let mut operations = Vec::new();
+        cascade_item(
+            &catalog,
+            &catalog.items["season"],
+            &protected,
+            &mut deleted,
+            &mut audit,
+            &mut state,
+            &mut operations,
+        );
+        cascade_item(
+            &catalog,
+            &catalog.items["e1"],
+            &protected,
+            &mut deleted,
+            &mut audit,
+            &mut state,
+            &mut operations,
+        );
+        assert_eq!(operations.len(), 4);
     }
 }
