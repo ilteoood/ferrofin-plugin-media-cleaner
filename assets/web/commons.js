@@ -1,4 +1,4 @@
-export const pluginId = '607fee77-97eb-41fe-bf22-26844d99ffb0'
+export const pluginId = '__FERROFIN_PLUGIN_ID__'
 
 export function getTabs() {
     const tabs = [

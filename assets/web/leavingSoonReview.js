@@ -1,3 +1,4 @@
+const pluginId = '__FERROFIN_PLUGIN_ID__'
 const pageSize = 50
 const commonsUrl = ApiClient.getUrl('web/ConfigurationPage', { name: 'MediaCleaner_commons_js.js' })
 
@@ -14,7 +15,7 @@ export default function (view) {
 function load(page) {
     const generation = ++page._mcGeneration, search = page.querySelector('#MediaCleanerProtectionSearch').value.trim()
     Dashboard.showLoadingMsg(); page.querySelector('#MediaCleanerProtectionError').hidden = true
-    ApiClient.fetch({ url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/Admin/Protections', { startIndex: page._mcStart, limit: pageSize, search }), dataType: 'json' })
+    ApiClient.fetch({ url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/LeavingSoon/Admin/Protections`, { startIndex: page._mcStart, limit: pageSize, search }), dataType: 'json' })
         .then(r => r.json ? r.json() : r).then(data => {
             if (generation !== page._mcGeneration) return
             const total = Number(value(data, 'TotalRecordCount', 'totalRecordCount') || 0)
@@ -88,7 +89,7 @@ function action(page, event) {
         : 'Remove the selected protection? If this is the last one, a new full Leaving Soon notice will be required.'
     if (!confirm(message)) return
     const url = !removeAll
-        ? `Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/Admin/Protections/${button.dataset.id}` : `Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/Admin/Items/${button.dataset.itemId}/Protections`
+        ? `Plugins/${pluginId}/web/api/LeavingSoon/Admin/Protections/${button.dataset.id}` : `Plugins/${pluginId}/web/api/LeavingSoon/Admin/Items/${button.dataset.itemId}/Protections`
     button.disabled = true; ApiClient.fetch({ type: 'DELETE', url: ApiClient.getUrl(url) }).then(() => load(page)).catch(error => { console.error(error); button.disabled = false; Dashboard.alert('The protection changed or could not be removed. Refresh and try again.') })
 }
 

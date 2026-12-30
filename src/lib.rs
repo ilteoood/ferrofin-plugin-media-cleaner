@@ -94,39 +94,35 @@ fn html_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+const PLUGIN_ID_TOKEN: &str = "__FERROFIN_PLUGIN_ID__";
+
+fn render_asset(content: &str) -> Vec<u8> {
+    content
+        .replace(PLUGIN_ID_TOKEN, env!("FERROFIN_PLUGIN_GUID"))
+        .into_bytes()
+}
+
 fn page_by_name(name: &str) -> Vec<u8> {
     match name {
-        "MediaCleaner" => include_str!("../assets/web/general.html")
-            .as_bytes()
-            .to_vec(),
-        "MediaCleaner_js.js" => include_str!("../assets/web/general.js").as_bytes().to_vec(),
-        "MediaCleaner_commons_js.js" => {
-            include_str!("../assets/web/commons.js").as_bytes().to_vec()
+        "MediaCleaner" => render_asset(include_str!("../assets/web/general.html")),
+        "MediaCleaner_js.js" => render_asset(include_str!("../assets/web/general.js")),
+        "MediaCleaner_commons_js.js" => render_asset(include_str!("../assets/web/commons.js")),
+        "MediaCleaner_Advanced" => render_asset(include_str!("../assets/web/advanced.html")),
+        "MediaCleaner_Advanced_js.js" => render_asset(include_str!("../assets/web/advanced.js")),
+        "MediaCleaner_LeavingSoonReview" => {
+            render_asset(include_str!("../assets/web/leavingSoonReview.html"))
         }
-        "MediaCleaner_Advanced" => include_str!("../assets/web/advanced.html")
-            .as_bytes()
-            .to_vec(),
-        "MediaCleaner_Advanced_js.js" => include_str!("../assets/web/advanced.js")
-            .as_bytes()
-            .to_vec(),
-        "MediaCleaner_LeavingSoonReview" => include_str!("../assets/web/leavingSoonReview.html")
-            .as_bytes()
-            .to_vec(),
         "MediaCleaner_LeavingSoonReview_js.js" => {
-            include_str!("../assets/web/leavingSoonReview.js")
-                .as_bytes()
-                .to_vec()
+            render_asset(include_str!("../assets/web/leavingSoonReview.js"))
         }
-        "MediaCleaner_Troubleshooting" => include_str!("../assets/web/troubleshooting.html")
-            .as_bytes()
-            .to_vec(),
-        "MediaCleaner_Troubleshooting_js.js" => include_str!("../assets/web/troubleshooting.js")
-            .as_bytes()
-            .to_vec(),
-        "itemMenu.js" => include_str!("../assets/web/leavingSoonItemMenu.js")
-            .as_bytes()
-            .to_vec(),
-        _ => vec![],
+        "MediaCleaner_Troubleshooting" => {
+            render_asset(include_str!("../assets/web/troubleshooting.html"))
+        }
+        "MediaCleaner_Troubleshooting_js.js" => {
+            render_asset(include_str!("../assets/web/troubleshooting.js"))
+        }
+        "itemMenu.js" => render_asset(include_str!("../assets/web/leavingSoonItemMenu.js")),
+        _ => Vec::new(),
     }
 }
 
@@ -669,11 +665,10 @@ fn handle_api(request: &PluginRequest, path: &str) -> PluginResponse {
 }
 
 fn handle_item_menu() -> PluginResponse {
-    let js = include_str!("../assets/web/leavingSoonItemMenu.js");
     response(
         200,
         "application/javascript; charset=utf-8",
-        js.as_bytes().to_vec(),
+        page_by_name("itemMenu.js"),
     )
 }
 
@@ -906,5 +901,12 @@ mod tests {
             xml,
             "<PluginConfiguration><Name>A &amp; B &lt;C&gt;</Name></PluginConfiguration>"
         );
+    }
+
+    #[test]
+    fn pages_render_plugin_id_from_manifest() {
+        let commons = String::from_utf8(page_by_name("MediaCleaner_commons_js.js")).unwrap();
+        assert!(commons.contains(env!("FERROFIN_PLUGIN_GUID")));
+        assert!(!commons.contains(PLUGIN_ID_TOKEN));
     }
 }

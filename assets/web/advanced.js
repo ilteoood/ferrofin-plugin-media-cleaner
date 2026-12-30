@@ -1,3 +1,4 @@
+const pluginId = '__FERROFIN_PLUGIN_ID__'
 export default function (view, params) {
     const commonsUrl = ApiClient.getUrl('web/ConfigurationPage', { name: 'MediaCleaner_commons_js.js' })
 
@@ -90,7 +91,7 @@ function onFormSubmit(commons) {
 
             const refresh = refreshLeavingSoon ? ApiClient.fetch({
                 type: 'POST',
-                url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/Admin/Refresh'),
+                url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/LeavingSoon/Admin/Refresh`),
             }) : Promise.resolve()
 
             refresh.then(response => {
@@ -242,7 +243,7 @@ function readTagRenameRequest(page) {
 function tagRenameFetch(endpoint, request) {
     return ApiClient.fetch({
         type: 'POST',
-        url: ApiClient.getUrl(`Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/${endpoint}`),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/${endpoint}`),
         data: JSON.stringify(request),
         contentType: 'application/json',
         dataType: 'json',

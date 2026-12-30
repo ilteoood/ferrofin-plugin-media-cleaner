@@ -1,3 +1,4 @@
+const pluginId = '__FERROFIN_PLUGIN_ID__'
 const marker = 'mediaCleanerLeavingSoonAction'
 const itemIdPattern = /^[0-9a-f]{32}$/i
 const collectionDeadlineSelector = '.collectionItems .collectionItemsContainer .card[data-id]'
@@ -88,7 +89,7 @@ function inject(container, itemId) {
     container.dataset[marker] = `loading${itemMarker}`
 
     ApiClient.fetch({
-        url: ApiClient.getUrl(`Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/${encodeURIComponent(itemId)}/Protection`),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/LeavingSoon/${encodeURIComponent(itemId)}/Protection`),
         dataType: 'json'
     }).then(response => response.json ? response.json() : response).then(data => {
         if (container.dataset[marker] !== `loading${itemMarker}` || !container.isConnected) return
@@ -237,8 +238,8 @@ function fitActionSheetToViewport(dialog) {
 function changeProtection(button, itemId, protectedByUser) {
     button.disabled = true
     const request = protectedByUser
-        ? { type: 'DELETE', url: ApiClient.getUrl(`Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/Protections/Mine/Items/${encodeURIComponent(itemId)}`) }
-        : { type: 'PUT', url: ApiClient.getUrl(`Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/${encodeURIComponent(itemId)}/Protection`) }
+        ? { type: 'DELETE', url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/LeavingSoon/Protections/Mine/Items/${encodeURIComponent(itemId)}`) }
+        : { type: 'PUT', url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/LeavingSoon/${encodeURIComponent(itemId)}/Protection`) }
 
     ApiClient.fetch(request).then(() => {
         button.remove()
@@ -278,7 +279,7 @@ function injectCollectionDeadlines() {
 
     const revision = collectionContextRevision
     collectionLoadPromise = ApiClient.fetch({
-        url: ApiClient.getUrl(`Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/Collections/${encodeURIComponent(pageId)}/Cards`),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/LeavingSoon/Collections/${encodeURIComponent(pageId)}/Cards`),
         dataType: 'json'
     }).then(response => response.json ? response.json() : response).then(data => {
         if (collectionPageId !== pageId || collectionContextRevision !== revision) return
@@ -359,7 +360,7 @@ function injectDetailDeadline() {
 
     const revision = detailContextRevision
     detailLoadPromise = ApiClient.fetch({
-        url: ApiClient.getUrl(`Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/LeavingSoon/${encodeURIComponent(pageId)}/Protection`),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/LeavingSoon/${encodeURIComponent(pageId)}/Protection`),
         dataType: 'json'
     }).then(response => response.json ? response.json() : response).then(data => {
         if (detailPageId !== pageId || detailContextRevision !== revision) return

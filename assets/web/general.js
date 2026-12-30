@@ -1,3 +1,4 @@
+const pluginId = '__FERROFIN_PLUGIN_ID__'
 const mediaKinds = ['Movie', 'Episode', 'Video', 'Audio', 'AudioBook']
 const allMediaKind = 'All'
 const triggerKinds = ['Played', 'NotPlayed', 'AddedAge']
@@ -342,7 +343,7 @@ function isValidDateValue(value) {
 
 function getMediaCleanerStatus() {
     const request = {
-        url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/Status'),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/Status`),
         type: 'GET',
     }
 
@@ -355,7 +356,7 @@ function downloadConfigBackup(button) {
     button.disabled = true
     Dashboard.showLoadingMsg()
     ApiClient.fetch({
-        url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/ConfigBackup'),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/ConfigBackup`),
         type: 'GET',
         dataType: 'text',
     }).then(readTextResponse).then(xml => {

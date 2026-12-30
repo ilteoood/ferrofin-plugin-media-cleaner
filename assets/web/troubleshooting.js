@@ -1,3 +1,4 @@
+const pluginId = '__FERROFIN_PLUGIN_ID__'
 export default function (view, params) {
     const commonsUrl = ApiClient.getUrl('web/ConfigurationPage', { name: 'MediaCleaner_commons_js.js' })
     view._mediaCleanerRequestedReportId = params && params.reportId ? String(params.reportId) : ''
@@ -56,7 +57,7 @@ function onViewShow(commons) {
 
 function getReport(page, requestedReportId = '') {
     const request = {
-        url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/Report', requestedReportId ? { reportId: requestedReportId } : {}),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/Report`, requestedReportId ? { reportId: requestedReportId } : {}),
     }
 
     Dashboard.showLoadingMsg()
@@ -103,7 +104,7 @@ function getItemPage(page, start) {
 
     const focusState = captureItemSearchFocus(page)
     const request = {
-        url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/ReportItems', {
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/ReportItems`, {
             reportId: reportId,
             start: start,
             limit: itemPageSize,
@@ -362,7 +363,7 @@ function troubleshootingButtonDownloadFullReportClick(event) {
     button.disabled = true
     Dashboard.showLoadingMsg()
     ApiClient.fetch({
-        url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/ReportIssueMarkdown', { reportId: reportId }),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/ReportIssueMarkdown`, { reportId: reportId }),
         type: 'GET',
         dataType: 'text',
     }).then(readTextResponse).then(markdown => {
@@ -393,7 +394,7 @@ function loadIssueMarkdown(page) {
     const log = page.querySelector(logTextareaSelector)
     log.value = 'Loading GitHub issue source...'
     issueMarkdownLoading = ApiClient.fetch({
-        url: ApiClient.getUrl('Plugins/607fee77-97eb-41fe-bf22-26844d99ffb0/web/api/ReportIssueSource', { reportId: reportId }),
+        url: ApiClient.getUrl(`Plugins/${pluginId}/web/api/ReportIssueSource`, { reportId: reportId }),
     }).then(normalizeReportResponse).then(function (result) {
         issueMarkdown = result.issueMarkdown || result.IssueMarkdown || ''
         issueMarkdownLoaded = true
