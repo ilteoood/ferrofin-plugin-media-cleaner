@@ -33,5 +33,8 @@ Scheduled tasks:
 ## Notes
 
 - The API key needs administrator access to the configured Ferrofin server URL.
+- Cleanup and Leaving Soon runs can outlast Ferrofin's 30-second default WASM call deadline, so
+  raise `FERROFIN_WASM_CALL_TIMEOUT_SECS` (or `wasm_call_timeout_secs` in `{ferrofin_data_dir}/config.toml`)
+  to a larger value, e.g. `600`.
 - Protections and Leaving Soon notice history are stored in plugin state and are not part of the
   configuration backup XML.
