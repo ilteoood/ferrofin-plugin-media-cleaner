@@ -97,6 +97,7 @@ function onViewShow(commons) {
     const requestedRuleId = page._mediaCleanerRequestedRuleId || storedRuleId
     page._mediaCleanerRequestedRuleId = ''
     commons.setTabs('MediaCleaner', commons.TabGeneral, commons.getTabs)
+    commons.ensureDefaultScheduledTaskTriggers()
     Dashboard.showLoadingMsg()
 
     page._mediaCleanerRules = []

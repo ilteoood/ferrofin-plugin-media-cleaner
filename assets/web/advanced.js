@@ -54,6 +54,7 @@ export default function (view, params) {
 function onViewShow(commons) {
     const page = this
     commons.setTabs('MediaCleaner', commons.TabAdvanced, commons.getTabs)
+    commons.ensureDefaultScheduledTaskTriggers()
     Dashboard.showLoadingMsg()
 
     ApiClient.getPluginConfiguration(commons.pluginId).then(config => {

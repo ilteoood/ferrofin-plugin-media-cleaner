@@ -29,6 +29,7 @@ let itemSearchTimer = null
 function onViewShow(commons) {
     const page = this
     commons.setTabs('MediaCleaner', commons.TabTroubleshooting, commons.getTabs)
+    commons.ensureDefaultScheduledTaskTriggers()
     Dashboard.showLoadingMsg()
 
     if (!page.dataset.mediaCleanerTroubleshootingInitialized) {

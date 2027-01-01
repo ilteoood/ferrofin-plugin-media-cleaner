@@ -4,7 +4,7 @@ const commonsUrl = ApiClient.getUrl('web/ConfigurationPage', { name: 'MediaClean
 
 export default function (view) {
     view._mcStart = 0; view._mcGeneration = 0
-    view.addEventListener('viewshow', () => import(commonsUrl).then(commons => { commons.setTabs('MediaCleaner', commons.TabLeavingSoonReview, commons.getTabs); load(view) }))
+    view.addEventListener('viewshow', () => import(commonsUrl).then(commons => { commons.setTabs('MediaCleaner', commons.TabLeavingSoonReview, commons.getTabs); commons.ensureDefaultScheduledTaskTriggers(); load(view) }))
     view.querySelector('#MediaCleanerProtectionRefresh').addEventListener('click', () => load(view))
     view.querySelector('#MediaCleanerProtectionSearch').addEventListener('input', debounce(() => { view._mcStart = 0; load(view) }, 250))
     view.querySelector('#MediaCleanerProtectionPrevious').addEventListener('click', () => { view._mcStart = Math.max(0, view._mcStart - pageSize); load(view) })

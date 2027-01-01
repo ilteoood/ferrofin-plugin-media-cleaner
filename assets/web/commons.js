@@ -1,5 +1,26 @@
 export const pluginId = '__FERROFIN_PLUGIN_ID__'
 
+const defaultScheduledTasks = [
+    { id: 'MediaCleanup', intervalTicks: 864000000000 },
+    { id: 'LeavingSoonRefresh', intervalTicks: 216000000000 },
+]
+
+// shortcut: re-adds defaults if an admin clears all triggers; remove when the host supports default triggers (Ferrofin v1.7.0)
+export function ensureDefaultScheduledTaskTriggers() {
+    return ApiClient.getScheduledTasks().then(tasks => Promise.all(
+        defaultScheduledTasks.map(defaultTask => {
+            const key = `wasm-${pluginId}-${defaultTask.id}`
+            const task = (tasks || []).find(candidate => candidate.Key === key)
+            if (!task || (task.Triggers || []).length > 0) return undefined
+            return ApiClient.updateScheduledTaskTriggers(task.Id, [
+                { Type: 'IntervalTrigger', IntervalTicks: defaultTask.intervalTicks },
+            ])
+        })
+    )).catch(error => {
+        console.warn('[MediaCleaner] Could not apply default scheduled task triggers', error)
+    })
+}
+
 export function getTabs() {
     const tabs = [
         {
