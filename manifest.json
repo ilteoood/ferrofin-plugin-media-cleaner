@@ -1,0 +1,22 @@
+[
+  {
+    "name": "Media Cleaner",
+    "description": "Automatically delete played and old media with cleanup rules and Leaving Soon.",
+    "overview": "Automatically delete played and old media with cleanup rules and Leaving Soon.",
+    "owner": "ilteoood",
+    "category": "General",
+    "guid": "607fee77-97eb-41fe-bf22-26844d99ffb0",
+    "versions": [
+      {
+        "version": "0.1.0",
+        "targetAbi": "ferrofin:plugin@0.5.0",
+        "sourceUrl": "https://github.com/ilteoood/ferrofin-plugin-media-cleaner/releases/download/v0.1.0/ferrofin_plugin_media_cleaner.wasm",
+        "checksum": "9a5d017d5b95f6688fea4ba12b4dc4e5",
+        "sha256": "ae2353f90a88f2d3f281d0603b67721d547d4c706216c6879d816676fc73f2e6",
+        "timestamp": "2027-01-01T15:43:01Z",
+        "repositoryName": "ilteoood/ferrofin-plugin-media-cleaner",
+        "repositoryUrl": "https://github.com/ilteoood/ferrofin-plugin-media-cleaner"
+      }
+    ]
+  }
+]
